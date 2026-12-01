@@ -1,0 +1,17 @@
+# Run these on the SSH host, as the user you'll enter in tmux Remote.
+# The first command creates a disposable session that prints back whatever you send.
+tmux new-session -d -s phone-test -n echo 'stty -echo; printf "ready\n"; exec cat'
+ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub -E sha256
+
+# In tmux Remote:
+# 1. Copy its public key and append the whole line to ~/.ssh/authorized_keys on the host.
+# 2. Enter the host's Tailscale IP, SSH user, port (usually 22), and just the SHA256:... fingerprint.
+# 3. Save and connect. Open phone-test > echo > Pane 0. It should show ready.
+# 4. Enter hello from Android and tap Send + Enter. It should appear in the pane.
+# 5. Tap a split button. The window layout should show both panes; tap either one to read it at full width.
+# 6. Focus the original pane. Interrupt the emulator's network until the app says Reconnecting…,
+#    then restore it. Expect the same pane and only one copy of hello from Android.
+#    If the emulator stays connected, leave the handoff test for a physical phone.
+
+# Optional cleanup on the SSH host, after testing:
+# tmux kill-session -t '=phone-test'

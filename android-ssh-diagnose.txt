@@ -1,0 +1,25 @@
+# Run on the machine running the Android emulator.
+export PATH="$HOME/Android/Sdk/platform-tools:$PATH"
+
+# Use 10.0.2.2 if SSH is on this same machine, otherwise use the host's Tailscale IPv4 address.
+# Use the same SSH port as in the app (usually 22).
+adb -e shell 'toybox nc -w 3 -W 3 10.0.2.2 22'
+# SSH-2.0-... means the emulator reached an SSH server. Timeout/refused means it did not.
+
+# Run on the SSH host. Adjust 22 if using a different port.
+ss -ltn 'sport = :22'
+# On Arch Linux with OpenSSH managed by systemd, inspect logs while the app retries:
+sudo journalctl -u sshd -n 30 --no-pager
+
+# If sshd is inactive and you only want to test from the emulator on this Arch machine:
+# Run as the normal user whose authorized_keys contains the app's public key.
+# This temporary daemon ignores the system sshd config and listens on loopback only.
+# Leave this terminal open while testing; Ctrl+C stops the daemon.
+sudo /usr/bin/sshd -D -e -f /dev/null -p 2222 \
+  -o ListenAddress=127.0.0.1 -o HostKey=/etc/ssh/ssh_host_ecdsa_key \
+  -o "AllowUsers=$(id -un)" -o UsePAM=yes -o PermitRootLogin=no \
+  -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o DisableForwarding=yes
+
+# In another terminal, check that the emulator reaches this temporary daemon:
+adb -e shell 'toybox nc -w 3 -W 3 10.0.2.2 2222'
+# In the app: host 10.0.2.2, port 2222, same user and ECDSA host fingerprint.

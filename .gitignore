@@ -1,0 +1,32 @@
+# Android / Gradle build output and local SDK path
+.gradle/
+.kotlin/
+build/
+*.apk
+*.aab
+local.properties
+.externalNativeBuild/
+.cxx/
+
+# IDE and OS metadata
+.idea/
+*.iml
+.DS_Store
+
+# Local credentials, signing keys, and device inventory
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+keystore.properties
+*.pem
+*.key
+.ssh/
+id_rsa
+id_ed25519
+ssh_config.local
+hosts.local.*
+
+# Local development tools and emulator state
+/.local/
