@@ -22,6 +22,14 @@ class RemoteDirectoryTest {
         assertThrows(IllegalArgumentException::class.java) { sftpDirectoryArgument("relative") }
     }
 
+    @Test fun hidesDotfilesAndDotFoldersUnlessEnabled() {
+        val entries = listOf(DirectoryEntry(".git", EntryKind.DIRECTORY), DirectoryEntry("src", EntryKind.DIRECTORY),
+            DirectoryEntry(".env", EntryKind.FILE), DirectoryEntry("build.gradle.kts", EntryKind.FILE))
+        val listing = DirectoryListing("/project", entries, truncated = false)
+        assertEquals(listOf(entries[1], entries[3]), listing.visibleEntries(showHidden = false))
+        assertEquals(entries, listing.visibleEntries(showHidden = true))
+    }
+
     @Test fun displaysLineBreaksWithoutChangingPaths() {
         assertEquals("/p/name\\nwith\\tspace", displayRemotePath("/p/name\nwith\tspace"))
     }

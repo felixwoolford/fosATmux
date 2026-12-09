@@ -8,7 +8,10 @@ internal sealed interface DirectoryTarget {
 
 internal enum class EntryKind(val label: String) { DIRECTORY("Folder"), LINK("Link"), FILE("File") }
 internal data class DirectoryEntry(val name: String, val kind: EntryKind)
-internal data class DirectoryListing(val path: String, val entries: List<DirectoryEntry>, val truncated: Boolean)
+internal data class DirectoryListing(val path: String, val entries: List<DirectoryEntry>, val truncated: Boolean) {
+    fun visibleEntries(showHidden: Boolean): List<DirectoryEntry> =
+        if (showHidden) entries else entries.filterNot { it.name.startsWith('.') }
+}
 
 internal fun isAbsoluteRemotePath(path: String): Boolean = path.startsWith('/') && '\u0000' !in path
 
