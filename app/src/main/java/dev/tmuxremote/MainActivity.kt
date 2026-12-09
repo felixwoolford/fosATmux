@@ -2,17 +2,20 @@ package dev.tmuxremote
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,24 +24,29 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryTabRow
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -48,14 +56,18 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.BLACK),
+        )
         val remote = RemoteState(applicationContext)
+        val sessionBrowser = SessionBrowserState(applicationContext)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) { remote.runForeground() }
         }
         setContent {
-            MaterialTheme {
-                RemoteScreen(remote) { key ->
+            TmuxRemoteTheme {
+                RemoteScreen(remote, sessionBrowser) { key ->
                     getSystemService(ClipboardManager::class.java)
                         .setPrimaryClip(ClipData.newPlainText("tmux Remote public key", key))
                 }
@@ -65,50 +77,201 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun RemoteScreen(remote: RemoteState, copy: (String) -> Unit) {
-    var editing by rememberSaveable { mutableStateOf(false) }
-    var windowKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val configuring = editing || remote.host == null
+private fun RemoteScreen(remote: RemoteState, sessionBrowser: SessionBrowserState, copy: (String) -> Unit) {
+    var managing by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var removingId by rememberSaveable { mutableStateOf<String?>(null) }
+    val active = remote.activeHost
+    val editing = remote.hosts.firstOrNull { it.id == editingId }
+    val canCancelForm = active != null && (adding || editing != null)
+    val configuring = canCancelForm || active == null
+    val browsing = !configuring && !managing
+    val revision = remote.revision
+    var windowKey by key(active?.id, revision) { rememberSaveable { mutableStateOf<String?>(null) } }
+    var layoutOpen by key(active?.id, revision) { rememberSaveable { mutableStateOf(false) } }
+    val browserState = key(active?.id, revision) { rememberSaveableStateHolder() }
+    var paneOrigin by key(active?.id, revision) { rememberSaveable { mutableStateOf<String?>(null) } }
+    val (windowX, windowY) = key(active?.id, revision, windowKey) { rememberScrollState() to rememberScrollState() }
     val selected = remote.selected
-    fun showLayout(pane: PaneRef) {
-        windowKey = pane.windowKey
-        remote.choose(null)
+    val previewKey = remote.windowPreviewKey
+    val targetWindow = windowKey
+    val showLayout = layoutOpen && targetWindow != null
+    fun cancelForm() {
+        adding = false
+        editingId = null
     }
-    BackHandler(enabled = !remote.busy && (editing || selected != null || windowKey != null)) {
+    fun leavePane(pane: PaneRef, returnToOrigin: Boolean = true) {
+        val origin = paneOrigin?.takeIf { returnToOrigin && it == pane.windowKey }
+        if (!remote.choose(revision, null)) return
+        windowKey = pane.windowKey
+        layoutOpen = true
+        paneOrigin = null
+        if (origin != null) remote.setWindowPreview(revision, origin)
+    }
+    fun focusPane(pane: PaneRef, origin: String? = null) {
+        if (remote.choose(revision, pane)) paneOrigin = origin
+    }
+    BackHandler(enabled = !remote.busy && (canCancelForm ||
+        (!configuring && (managing || selected != null || previewKey != null || showLayout)))) {
         when {
-            editing -> editing = false
-            selected != null -> showLayout(selected)
-            else -> windowKey = null
+            canCancelForm -> cancelForm()
+            managing -> managing = false
+            selected != null -> leavePane(selected)
+            previewKey != null -> remote.setWindowPreview(revision, null)
+            else -> layoutOpen = false
         }
     }
 
     Scaffold { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 16.dp),
+        val screen = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+        if (browsing) {
+            if (selected != null) {
+                key(active?.id, revision, selected) {
+                    PaneScreen(screen, remote, revision, selected,
+                        onSplit = { leavePane(selected, returnToOrigin = false) }, onHosts = { managing = true })
+                }
+                return@Scaffold
+            }
+            if (previewKey != null) {
+                key(active?.id, revision, previewKey) {
+                    val first = remote.panes.firstOrNull { it.ref.windowKey == previewKey }
+                    WindowPreviewScreen(screen, first?.let { "${it.sessionName} / ${it.windowName}" } ?: "Window",
+                        remote.windowPreview, remote.online, remote.status, windowX, windowY,
+                        onLayout = { remote.setWindowPreview(revision, null) }, onFocus = { focusPane(it, previewKey) })
+                }
+                return@Scaffold
+            }
+        }
+
+        Column(screen.padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text("tmux Remote", style = MaterialTheme.typography.titleLarge)
-                if (!configuring) TextButton(onClick = { editing = true }, enabled = !remote.busy) { Text("Host") }
+                Text(if (browsing) active?.label.orEmpty() else "tmux Remote", Modifier.weight(1f),
+                    style = if (browsing) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
+                    color = if (browsing) tmuxGreen else MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (browsing) {
+                    TextButton(onClick = { managing = true }, enabled = !remote.busy) { Text("Hosts") }
+                }
             }
 
-            if (configuring) {
-                HostForm(remote.host, remote.publicKey, remote.keyError, copy,
-                    onSave = {
-                        if (remote.host != it) windowKey = null
-                        remote.saveHost(it)
-                        editing = false
-                    },
-                    onCancel = { editing = false })
-            } else {
-                Text("${remote.host?.address} · ${remote.status}", style = MaterialTheme.typography.bodySmall)
-                remote.actionNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                HorizontalDivider()
-                when {
-                    selected != null -> PaneScreen(Modifier.weight(1f), remote, selected, onLayout = { showLayout(selected) })
-                    windowKey != null -> WindowOverview(remote.panes.filter { it.ref.windowKey == windowKey },
-                        remote.online, onBack = { windowKey = null }, onFocus = remote::choose)
-                    else -> WindowList(remote.panes, remote.online, onSelect = { windowKey = it })
+            when {
+                configuring -> key(editing?.id) {
+                    HostForm(editing?.ssh, remote.publicKey, remote.keyError, copy,
+                        canCancel = canCancelForm,
+                        onSave = {
+                            remote.saveHost(editing?.id, it)
+                            cancelForm()
+                            managing = false
+                        },
+                        onCancel = ::cancelForm)
                 }
+                managing -> HostList(Modifier.weight(1f), remote.hosts, active?.id,
+                    onAdd = { adding = true },
+                    onConnect = {
+                        remote.switchHost(it)
+                        managing = false
+                    },
+                    onEdit = { editingId = it }, onRemove = { removingId = it }, onDone = { managing = false })
+                else -> {
+                    if (!remote.online) Text(remote.status, style = MaterialTheme.typography.bodySmall)
+                    remote.actionNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    val canOpenLayout = targetWindow != null || (remote.online && remote.panes.isNotEmpty())
+                    BrowserTabs(showLayout, canOpenLayout, busy = remote.busy, onSessions = { layoutOpen = false }, onLayout = {
+                        if (remote.revision == revision && !remote.busy) {
+                            if (windowKey == null && remote.online) {
+                                sessionBrowser.recentWindow(remote.panes, active.id)?.let { pane ->
+                                    windowKey = pane.windowKey
+                                    sessionBrowser.markOpened(active.id, pane.sessionKey)
+                                }
+                            }
+                            layoutOpen = windowKey != null
+                        }
+                    })
+                    if (showLayout) {
+                        browserState.SaveableStateProvider("layout") {
+                            WindowOverview(targetWindow, windowTabs(remote.panes, targetWindow),
+                                remote.panes.filter { it.ref.windowKey == targetWindow }, remote.panes, remote.online, remote.busy,
+                                onFocus = { focusPane(it) },
+                                onSelectWindow = { if (!remote.busy) windowKey = it },
+                                onViewWindow = { remote.setWindowPreview(revision, targetWindow) },
+                                onRunCommand = { pane, command ->
+                                    val feedback = remote.runWindowCommand(revision, pane, command)
+                                    if (!feedback.failed && remote.revision == revision) {
+                                        when (command) {
+                                            is WindowCommand.MovePane -> {
+                                                sessionBrowser.markOpened(active.id, command.destination.sessionKey)
+                                                windowKey = command.destination.windowKey
+                                            }
+                                            is WindowCommand.MoveWindow -> {
+                                                sessionBrowser.markOpened(active.id, command.destination.sessionKey)
+                                                windowKey = "${command.destination.sessionKey} ${pane.window}"
+                                            }
+                                            else -> Unit
+                                        }
+                                    }
+                                    feedback
+                                })
+                        }
+                    } else {
+                        browserState.SaveableStateProvider("sessions") {
+                            SessionBrowser(sessionBrowser, active, remote.panes, remote.online, remote.busy,
+                                onSelect = {
+                                    if (!remote.busy) {
+                                        windowKey = it
+                                        layoutOpen = true
+                                    }
+                                }, onCreateSession = { remote.createSession(revision, it) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    remote.hosts.firstOrNull { it.id == removingId }?.let { removing ->
+        AlertDialog(onDismissRequest = { removingId = null }, title = { Text("Remove saved host?") },
+            text = { Text("Remove ${removing.label} from this device? This does not revoke its SSH key on the server.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    remote.removeHost(removing.id)
+                    removingId = null
+                }) { Text("Remove") }
+            }, dismissButton = { TextButton(onClick = { removingId = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun BrowserTabs(layoutOpen: Boolean, canOpenLayout: Boolean, busy: Boolean, onSessions: () -> Unit, onLayout: () -> Unit) {
+    SecondaryTabRow(selectedTabIndex = if (layoutOpen) 1 else 0, containerColor = MaterialTheme.colorScheme.background) {
+        Tab(selected = !layoutOpen, onClick = onSessions, enabled = !busy, modifier = Modifier.height(40.dp), text = { Text("Sessions") })
+        Tab(selected = layoutOpen, onClick = onLayout, enabled = !busy && canOpenLayout,
+            modifier = Modifier.height(40.dp), text = { Text("Windows") })
+    }
+}
+
+@Composable
+private fun HostList(
+    modifier: Modifier, hosts: List<SavedHost>, activeId: String?, onAdd: () -> Unit,
+    onConnect: (String) -> Unit, onEdit: (String) -> Unit, onRemove: (String) -> Unit, onDone: () -> Unit,
+) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onAdd) { Text("Add host") }
+            TextButton(onClick = onDone) { Text("Done") }
+        }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(hosts, key = { it.id }) { host ->
+                val active = host.id == activeId
+                Text(host.label, style = MaterialTheme.typography.titleSmall)
+                if (active) Text("Active host", style = MaterialTheme.typography.bodySmall)
+                Row {
+                    OutlinedButton(onClick = { onConnect(host.id) }) { Text(if (active) "Open" else "Connect") }
+                    TextButton(onClick = { onEdit(host.id) }) { Text("Edit") }
+                    TextButton(onClick = { onRemove(host.id) }) { Text("Remove") }
+                }
+                HorizontalDivider()
             }
         }
     }
@@ -117,7 +280,7 @@ private fun RemoteScreen(remote: RemoteState, copy: (String) -> Unit) {
 @Composable
 private fun HostForm(
     initial: SshHost?, publicKey: String?, keyError: String?, copy: (String) -> Unit,
-    onSave: (SshHost) -> Unit, onCancel: () -> Unit,
+    canCancel: Boolean, onSave: (SshHost) -> Unit, onCancel: () -> Unit,
 ) {
     var address by rememberSaveable { mutableStateOf(initial?.address.orEmpty()) }
     var port by rememberSaveable { mutableStateOf(initial?.port?.toString() ?: "22") }
@@ -153,68 +316,7 @@ private fun HostForm(
                     error = e.message
                 }
             }, enabled = publicKey != null) { Text("Save and connect") }
-            if (initial != null) TextButton(onClick = onCancel) { Text("Cancel") }
+            if (canCancel) TextButton(onClick = onCancel) { Text("Cancel") }
         }
-    }
-}
-
-@Composable
-private fun WindowList(panes: List<Pane>, online: Boolean, onSelect: (String) -> Unit) {
-    if (panes.isEmpty()) {
-        Text(if (online) "No tmux sessions for this SSH user." else "Waiting for tmux sessions.")
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        panes.groupBy { it.ref.session }.values.sortedBy { it.first().sessionName }.forEach { session ->
-            item(key = "session-${session.first().ref.session}") {
-                Text(session.first().sessionName, modifier = Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleMedium)
-            }
-            session.groupBy { it.ref.windowKey }.values.sortedBy { it.first().windowIndex }.forEach { window ->
-                val first = window.first()
-                item(key = first.ref.windowKey) {
-                    OutlinedButton(onClick = { onSelect(first.ref.windowKey) }, enabled = online,
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp)) {
-                        val count = if (window.size == 1) "1 pane" else "${window.size} panes"
-                        Text("${first.windowIndex} · ${first.windowName}  ($count)")
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PaneScreen(modifier: Modifier, remote: RemoteState, ref: PaneRef, onLayout: () -> Unit) {
-    val pane = remote.panes.firstOrNull { it.ref == ref }
-    var reply by rememberSaveable(ref.savedValue()) { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-    val canAct = remote.online && !remote.busy && pane != null && remote.preview != null
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onLayout, enabled = !remote.busy) { Text("Layout") }
-            Text(pane?.let { "${it.sessionName} / ${it.windowName} / ${it.title}" } ?: "Restoring pane…",
-                style = MaterialTheme.typography.titleSmall)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { scope.launch { if (remote.split(true)) onLayout() } }, enabled = canAct,
-                modifier = Modifier.weight(1f)) { Text("Split side by side") }
-            OutlinedButton(onClick = { scope.launch { if (remote.split(false)) onLayout() } }, enabled = canAct,
-                modifier = Modifier.weight(1f)) { Text("Split top / bottom") }
-        }
-        val output = remote.preview
-        val lines = (output ?: "Waiting for pane output…").lines().asReversed()
-        SelectionContainer(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp), reverseLayout = true,
-                verticalArrangement = Arrangement.Top) {
-                items(lines) { line -> Text(line.ifEmpty { " " }, fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.bodyMedium) }
-            }
-        }
-        OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("Reply to pane") })
-        Button(onClick = {
-            val text = reply
-            scope.launch { if (remote.send(text) && reply == text) reply = "" }
-        }, enabled = canAct && reply.isNotBlank()) { Text("Send + Enter") }
     }
 }

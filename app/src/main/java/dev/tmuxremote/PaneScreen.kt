@@ -1,0 +1,365 @@
+package dev.tmuxremote
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+internal const val MIN_TEXT_SIZE = 6
+internal const val MAX_TEXT_SIZE = 22
+private val terminalForeground = Color(0xFFE4E8EE)
+private val terminalBackground = Color(0xFF151A21)
+private val paneBarForeground = Color(0xFF0D200D)
+private val waitingForOutput = listOf(TerminalLine("Waiting for pane output…"))
+
+@Composable
+internal fun PaneScreen(
+    modifier: Modifier, remote: RemoteState, revision: Int, ref: PaneRef,
+    onSplit: () -> Unit, onHosts: () -> Unit,
+) {
+    val pane = remote.panes.firstOrNull { it.ref == ref }
+    val title = pane?.let { "${it.sessionName} / ${it.windowName} / ${it.title}" } ?: "Restoring pane…"
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("pane-view", Context.MODE_PRIVATE) }
+    var wrap by remember { mutableStateOf(preferences.getBoolean("wrap", true)) }
+    var colors by remember { mutableStateOf(preferences.getBoolean("terminal-colors", true)) }
+    var textSize by remember { mutableIntStateOf(preferences.getInt("font-size", 14).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)) }
+    var optionsOpen by remember { mutableStateOf(false) }
+    var keysOpen by remember { mutableStateOf(false) }
+    var composing by rememberSaveable { mutableStateOf(false) }
+    var reply by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+    val canAct = remote.online && !remote.busy && pane != null && remote.preview != null
+    fun openComposer() {
+        keysOpen = false
+        composing = true
+    }
+    fun closeComposer() {
+        if (composing) {
+            keyboard?.hide()
+            focus.clearFocus()
+            composing = false
+        }
+        keysOpen = false
+    }
+    BackHandler(enabled = composing && !remote.busy, onBack = ::closeComposer)
+
+    fun resizeText(change: Int) {
+        textSize = (textSize + change).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)
+        preferences.edit().putInt("font-size", textSize).apply()
+    }
+    fun split(sideBySide: Boolean) {
+        optionsOpen = false
+        scope.launch {
+            if (remote.split(revision, ref, sideBySide)) {
+                closeComposer()
+                onSplit()
+            }
+        }
+    }
+    fun sendInput(appendEnter: Boolean) {
+        val text = reply
+        scope.launch { if (remote.send(revision, ref, text, appendEnter) && reply == text) reply = "" }
+    }
+
+    val typeOnly = { sendInput(false) }
+    val pressKey: (PaneKey) -> Unit = { key -> scope.launch { remote.press(revision, ref, key) } }
+
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().height(32.dp).background(tmuxGreen).padding(start = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(title, modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp),
+                maxLines = 1, softWrap = false, color = paneBarForeground, style = MaterialTheme.typography.titleSmall)
+            Box {
+                IconButton(onClick = { optionsOpen = true }, colors = IconButtonDefaults.iconButtonColors(contentColor = paneBarForeground),
+                    modifier = Modifier.semantics { contentDescription = "Pane options" }) {
+                    Text("⋮", Modifier.clearAndSetSemantics {}, fontSize = 22.sp)
+                }
+                DropdownMenu(expanded = optionsOpen, onDismissRequest = { optionsOpen = false }) {
+                    Column(Modifier.width(240.dp).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        Text(title, style = MaterialTheme.typography.titleSmall)
+                        Text("${remote.activeHost?.label.orEmpty()} · ${remote.status}", style = MaterialTheme.typography.bodySmall)
+                    }
+                    DropdownMenuItem(text = { Text("Hosts") }, enabled = !remote.busy, onClick = {
+                        optionsOpen = false
+                        closeComposer()
+                        onHosts()
+                    })
+                    if (!composing) {
+                        DropdownMenuItem(text = { Text("Reply") }, enabled = !remote.busy, onClick = {
+                            optionsOpen = false
+                            openComposer()
+                        })
+                        DropdownMenuItem(text = { Text("Keys") }, enabled = canAct, onClick = {
+                            optionsOpen = false
+                            keysOpen = true
+                        })
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text(if (wrap) "Turn wrapping off" else "Turn wrapping on") }, onClick = {
+                        wrap = !wrap
+                        preferences.edit().putBoolean("wrap", wrap).apply()
+                        optionsOpen = false
+                    })
+                    DropdownMenuItem(text = { Text("Smaller text ($textSize sp)") },
+                        enabled = textSize > MIN_TEXT_SIZE, onClick = { resizeText(-1) })
+                    DropdownMenuItem(text = { Text("Larger text ($textSize sp)") },
+                        enabled = textSize < MAX_TEXT_SIZE, onClick = { resizeText(1) })
+                    DropdownMenuItem(text = { Text(if (colors) "Hide terminal colors" else "Show terminal colors") }, onClick = {
+                        colors = !colors
+                        preferences.edit().putBoolean("terminal-colors", colors).apply()
+                        optionsOpen = false
+                    })
+                    HorizontalDivider()
+                    DropdownMenuItem(text = { Text("Split side by side") }, enabled = canAct, onClick = { split(true) })
+                    DropdownMenuItem(text = { Text("Split top / bottom") }, enabled = canAct, onClick = { split(false) })
+                }
+                if (!composing) {
+                    PaneKeysMenu(keysOpen, canAct, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
+                }
+            }
+        }
+
+        if (!remote.online || remote.actionNote != null) {
+            Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+                .padding(horizontal = 12.dp, vertical = 4.dp)) {
+                if (!remote.online) Text(remote.status, style = MaterialTheme.typography.bodySmall)
+                remote.actionNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            PaneOutput(Modifier.fillMaxSize(), remote.preview, wrap, textSize, colors, showGrip = !composing)
+            if (!composing) {
+                ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
+            }
+        }
+
+        if (composing) {
+            val field = remember { FocusRequester() }
+            LaunchedEffect(field) { field.requestFocus() }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 4.dp)) {
+                ComposerGrip(Modifier.align(Alignment.CenterHorizontally), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
+                OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth().focusRequester(field),
+                    singleLine = true, label = { Text("Reply to pane") })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { sendInput(true) }, enabled = canAct && reply.isNotBlank()) { Text("Send + Enter") }
+                    Box {
+                        OutlinedButton(onClick = { keysOpen = true }, enabled = canAct) { Text("Keys") }
+                        PaneKeysMenu(keysOpen, canAct, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerGrip(modifier: Modifier, open: Boolean, enabled: Boolean, onActivate: () -> Unit) {
+    val activate by rememberUpdatedState(onActivate)
+    val swipe = if (enabled) Modifier.pointerInput(open) {
+        var distance = 0f
+        val threshold = 24.dp.toPx()
+        detectVerticalDragGestures(
+            onDragStart = { distance = 0f },
+            onDragEnd = { if ((if (open) distance else -distance) >= threshold) activate() },
+            onVerticalDrag = { _, dy -> distance += dy },
+        )
+    } else Modifier
+    Box(modifier.width(100.dp).height(28.dp).then(swipe)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onActivate)
+        .semantics { contentDescription = if (open) "Hide reply composer" else "Open reply composer" },
+        contentAlignment = if (open) Alignment.Center else Alignment.BottomCenter) {
+        Box(Modifier.padding(bottom = if (open) 0.dp else 2.dp).width(34.dp).height(4.dp)
+            .background(MaterialTheme.colorScheme.outline, RoundedCornerShape(50)))
+    }
+}
+
+@Composable
+private fun PaneKeysMenu(
+    expanded: Boolean, canAct: Boolean, hasReply: Boolean, onDismiss: () -> Unit,
+    onType: () -> Unit, onKey: (PaneKey) -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(text = { Text("Type only") }, enabled = canAct && hasReply, onClick = {
+            onDismiss()
+            onType()
+        })
+        for (key in PaneKey.entries) {
+            DropdownMenuItem(text = { Text(key.label) }, enabled = canAct, onClick = {
+                onDismiss()
+                onKey(key)
+            })
+        }
+    }
+}
+
+@Composable
+private fun PaneOutput(
+    modifier: Modifier, output: List<TerminalLine>?, wrap: Boolean, textSize: Int, colors: Boolean, showGrip: Boolean,
+) {
+    // A paused snapshot is not persisted, so reopen at the newest output rather than a stale index.
+    val vertical = remember { LazyListState() }
+    val horizontal = rememberScrollState()
+    val latest by rememberUpdatedState(output)
+    var heldOutput by remember { mutableStateOf<List<TerminalLine>?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(vertical) {
+        snapshotFlow { vertical.firstVisibleItemIndex == 0 && vertical.firstVisibleItemScrollOffset == 0 }
+            .collect { atLatest ->
+                if (atLatest) heldOutput = null
+                else if (heldOutput == null) heldOutput = latest
+            }
+    }
+    val display = heldOutput ?: output ?: waitingForOutput
+    val lines = remember(display, colors) { display.asReversed().map { line -> line.annotated(colors) } }
+    val style = terminalTextStyle(textSize, colors)
+    // The closed grip's hit area overlaps the pane, but its visible pill stays below the last line.
+    val padding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = if (showGrip) 8.dp else 4.dp)
+    val background = terminalSurface(colors)
+
+    BoxWithConstraints(modifier.clipToBounds().background(background)) {
+        val viewportWidth = maxWidth
+        val columnWidth = if (wrap) viewportWidth else {
+            // Measure the full snapshot rather than the visible rows; panning stays stable as rows scroll.
+            val measurer = rememberTextMeasurer(cacheSize = 256)
+            val widthPx = remember(lines, style, measurer) {
+                lines.maxOf { line -> measurer.measure(line, style, softWrap = false, maxLines = 1).size.width }
+            }
+            val measured = with(LocalDensity.current) { widthPx.coerceAtMost(32_760).toDp() }
+            maxOf(viewportWidth, measured + 16.dp)
+        }
+        val viewport = if (wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(horizontal)
+        val direction = if (wrap) LocalLayoutDirection.current else LayoutDirection.Ltr
+        CompositionLocalProvider(LocalLayoutDirection provides direction) {
+            Box(viewport) {
+                SelectionContainer(Modifier.width(columnWidth).fillMaxHeight()) {
+                    LazyColumn(Modifier.fillMaxSize(), state = vertical, reverseLayout = true,
+                        verticalArrangement = Arrangement.Bottom, contentPadding = padding) {
+                        items(lines) { line ->
+                            Text(line, style = style, softWrap = wrap,
+                                maxLines = if (wrap) Int.MAX_VALUE else 1)
+                        }
+                    }
+                }
+            }
+        }
+        if (heldOutput != null) {
+            Button(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), onClick = {
+                scope.launch {
+                    vertical.scrollToItem(0)
+                    heldOutput = null
+                }
+            }) { Text("Jump to latest") }
+        }
+    }
+}
+
+@Composable
+internal fun terminalTextStyle(textSize: Int, colors: Boolean) =
+    MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace,
+        color = if (colors) terminalForeground else MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = textSize.sp, lineHeight = (textSize + 4).sp)
+
+@Composable
+internal fun terminalSurface(colors: Boolean) =
+    if (colors) terminalBackground else MaterialTheme.colorScheme.surfaceVariant
+
+internal fun TerminalLine.annotated(colors: Boolean): AnnotatedString {
+    if (!colors || runs.isEmpty()) return AnnotatedString(text.trimEnd(' ', '\t').ifEmpty { " " })
+    return buildAnnotatedString {
+        append(text)
+        for ((start, end, sgr) in runs) {
+            val fg = sgr.foreground?.let(::fromRgb) ?: terminalForeground
+            val bg = sgr.background?.let(::fromRgb)
+            val foreground = if (sgr.inverse) bg ?: terminalBackground else fg
+            val decoration = when {
+                sgr.underline && sgr.strike -> TextDecoration.combine(listOf(TextDecoration.Underline, TextDecoration.LineThrough))
+                sgr.underline -> TextDecoration.Underline
+                sgr.strike -> TextDecoration.LineThrough
+                else -> null
+            }
+            addStyle(SpanStyle(
+                color = if (sgr.faint) foreground.copy(alpha = 0.65f) else foreground,
+                background = if (sgr.inverse) fg else bg ?: Color.Unspecified,
+                fontWeight = if (sgr.bold) FontWeight.Bold else null,
+                fontStyle = if (sgr.italic) FontStyle.Italic else null,
+                textDecoration = decoration,
+            ), start, end)
+        }
+    }
+}
+
+private fun fromRgb(rgb: Int) = Color(rgb or 0xFF000000.toInt())

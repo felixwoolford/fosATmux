@@ -7,13 +7,16 @@ import org.junit.Test
 
 class TmuxTest {
     @Test fun parsesListingWithWindowLinksAndLabels() {
-        val geometry = "\t60\t0\t59\t24\t120\t24\t0\n"
+        val geometry = "\t60\t0\t59\t24\t120\t24\t0"
         val listing = Tmux { CommandResult(0,
-            "100:200\t\$0\treview room\t@2\t0\tcode; work\t%1\t0\tvim$geometry" +
-                "100:200\t\$1\tshared_日本語\t@2\t4\tcode; work\t%1\t0\tvim$geometry", "") }.listPanes()
+            "100:200\t\$0\treview room\t@2\t0\tcode; work\t%1\t0\tvim$geometry\t1000\t2000\t1\n" +
+                "100:200\t\$1\tshared_日本語\t@2\t4\tcode; work\t%1\t0\tvim$geometry\t\t0\t0\n", "") }.listPanes()
         assertEquals(listOf("\$0:@2.%1", "\$1:@2.%1"), listing.map { it.ref.target })
         assertEquals("shared_日本語", listing[1].sessionName)
         assertEquals("code; work", listing[0].windowName)
+        assertEquals(listOf(1000L, null), listing.map { it.sessionCreatedAt })
+        assertEquals(listOf(2000L, null), listing.map { it.sessionLastAttachedAt })
+        assertEquals(listOf(true, false), listing.map { it.activeInWindow })
         assertEquals(PaneGeometry(60, 0, 59, 24, 120, 24, false), listing[0].geometry)
         assertTrue(listing[0].geometry.fitsWindow())
         assertEquals(2, listing.map { it.ref.windowKey }.distinct().size)
@@ -29,10 +32,218 @@ class TmuxTest {
         assertThrows(TmuxError::class.java) { Tmux { CommandResult(127, "", "tmux: command not found") }.listPanes() }
     }
 
+    @Test fun createsADetachedSessionWithoutAnExistingPane() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { wire ->
+            commands += wire
+            CommandResult(0, "reviewer's café #{version};\n", "")
+        }
+        assertEquals("reviewer's café #{version};", tmux.newSession(" reviewer's café #{version}; "))
+        assertEquals("LC_ALL=C tmux -u 'new-session' '-d' '-P' '-F' '#{session_name}' '-s' 'reviewer'\\''s café ##{version}\\;'",
+            commands.single())
+    }
+
+    @Test fun rejectsInvalidSessionNamesAndDoesNotReuseDuplicates() {
+        val tmux = Tmux { error("must not dispatch") }
+        for (name in listOf(" ", "a\nb", "a".repeat(121))) {
+            assertThrows(IllegalArgumentException::class.java) { tmux.newSession(name) }
+        }
+        var calls = 0
+        val duplicate = Tmux {
+            calls++
+            CommandResult(1, "", "duplicate session: review\n")
+        }
+        assertEquals("duplicate session: review", assertThrows(TmuxError::class.java) { duplicate.newSession("review") }.message)
+        assertEquals(1, calls)
+    }
+
+    @Test fun requestsStyledCaptureAndFallsBackOnAnOlderTmux() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { command ->
+            commands += command
+            if (commands.size == 1) CommandResult(1, "", "usage: capture-pane [-ep] [-t target-pane]")
+            else CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n\u001b[33mcolor\n", "")
+        }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        assertEquals("\u001b[33mcolor", tmux.capture(pane, styled = true))
+        assertEquals(2, commands.size)
+        assertTrue(commands[0].contains("capture-pane -p -e -N -S -160"))
+        assertTrue(commands[1].contains("capture-pane -p -e -S -160"))
+    }
+
+    @Test fun windowCaptureStartsAtTheFirstVisibleRow() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val tmux = Tmux { command ->
+            assertTrue(command.contains("capture-pane -p -e -N -S 0"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\nvisible\n", "")
+        }
+        assertEquals("visible", tmux.capture(pane, styled = true, visibleOnly = true))
+    }
+
+    @Test fun feedsRawCommandsAsDataToAProtectedTargetAndPreservesParseErrors() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val tmux = Tmux { wire ->
+            assertTrue(wire.startsWith("printf '%s\\n' 'display-message -p '\\''#{pane_id}'\\''' | LC_ALL=C tmux -u "))
+            assertTrue(wire.contains("'if-shell' '-F' '-t' '\$0:@2.%1'"))
+            assertTrue(wire.contains(" ; source-file -t '\\''\$0:@2.%1'\\'' -"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n%1\n", "")
+        }
+        assertEquals("%1", tmux.runWindowCommand(pane, " : display-message -p '#{pane_id}' "))
+        val error = Tmux { CommandResult(1, "__TMUX_ANDROID_TARGET_OK__\n-:1: unknown command: oops\n", "") }
+        assertEquals("-:1: unknown command: oops", assertThrows(TmuxError::class.java) {
+            error.runWindowCommand(pane, "oops")
+        }.message)
+    }
+
+    @Test fun managementShortcutsTargetTheChosenSessionAndPane() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { wire ->
+            commands += wire
+            val output = if (wire.contains("new-window")) "4\n" else ""
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n$output", "")
+        }
+        val pane = PaneRef("100:200", "\$3", "@2", "%1")
+        assertEquals("Created window 4 in this session.", tmux.newWindow(pane))
+        tmux.split(pane, sideBySide = true)
+        tmux.split(pane, sideBySide = false)
+        tmux.toggleZoom(pane)
+
+        assertTrue(commands.all { it.contains("'if-shell' '-F' '-t' '\$3:@2.%1'") })
+        assertTrue(commands[0].contains("new-window -d -P -F") && commands[0].contains(" -t '\\''\$3:'\\''"))
+        assertTrue(commands[1].contains("split-window -d -h -t '\\''\$3:@2.%1'\\''"))
+        assertTrue(commands[2].contains("split-window -d -v -t '\\''\$3:@2.%1'\\''"))
+        assertTrue(commands[3].contains("resize-pane -Z -t '\\''\$3:@2.%1'\\''"))
+    }
+
+    @Test fun movesAWindowAcrossNeighborsAndKeepsTheOtherWindowsInOrder() {
+        val windows = listOf("@1", "@2", "@3", "@4")
+        assertEquals(listOf("@2", "@3", "@4"), windowMoveSteps(windows, "@1", "@4"))
+        assertEquals(listOf("@3", "@2"), windowMoveSteps(windows, "@4", "@2"))
+        assertTrue(windowMoveSteps(windows, "@2", "@2").isEmpty())
+        assertTrue(windowMoveSteps(windows, "@5", "@2").isEmpty())
+    }
+
+    @Test fun dragCommandsAreScopedAndRefuseAStaleWindowOrder() {
+        val wires = mutableListOf<String>()
+        val tmux = Tmux { wire ->
+            wires += wire
+            val result = if (wire.contains("list-windows")) "@1:0\n@2:1\n@3:0\n" else ""
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n$result", "")
+        }
+        val pane = PaneRef("100:200", "\$3", "@2", "%1")
+        val move = WindowCommand.ReorderWindows(listOf("@1", "@2", "@3"), "@1", "@3")
+        assertEquals("Windows reordered.", tmux.manageWindow(pane, move))
+        assertEquals(2, wires.size)
+        assertTrue(wires[1].indexOf("-t '\\''\$3:@2'\\''") < wires[1].indexOf("-t '\\''\$3:@3'\\''"))
+        assertEquals(2, Regex("swap-window -d").findAll(wires[1]).count())
+        assertTrue(wires[1].contains("select-window -t"))
+        assertThrows(TmuxError::class.java) { tmux.manageWindow(pane, move.copy(order = move.order.reversed())) }
+        assertEquals(3, wires.size) // Only the read, no swaps after detecting the stale order.
+
+        val other = pane.copy(pane = "%2")
+        assertEquals("Panes swapped.", tmux.manageWindow(pane, WindowCommand.SwapPanes(other)))
+        assertTrue(wires.last().contains("swap-pane -d -Z -s '\\''\$3:@2.%1'\\'' -t '\\''\$3:@2.%2'\\''"))
+        assertThrows(IllegalArgumentException::class.java) {
+            tmux.manageWindow(pane, WindowCommand.SwapPanes(other.copy(window = "@3")))
+        }
+        assertEquals(4, wires.size)
+    }
+
+    @Test fun closeActionsKeepTheExactServerAndTargetScope() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { wire ->
+            commands += wire
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val pane = PaneRef("100:200", "\$3", "@2", "%1")
+        assertEquals("Pane closed.", tmux.manageWindow(pane, WindowCommand.Close(CloseTarget.PANE)))
+        assertEquals("Window closed.", tmux.manageWindow(pane, WindowCommand.Close(CloseTarget.WINDOW)))
+        assertEquals("Session closed.", tmux.manageWindow(pane, WindowCommand.Close(CloseTarget.SESSION)))
+        assertTrue(commands.all { it.contains("'if-shell' '-F' '-t' '\$3:@2.%1'") &&
+            it.contains("#{==:#{pid}:#{start_time},100:200}") })
+        val targets = listOf("\$3:@2.%1", "\$3:@2", "\$3")
+        CloseTarget.entries.zip(targets).forEachIndexed { index, (kind, target) ->
+            assertTrue(commands[index].contains("kill-${kind.label} -t '\\''$target'\\'''"))
+        }
+        val stale = Tmux { CommandResult(0, "__TMUX_ANDROID_TARGET_GONE__\n", "") }
+        assertThrows(PaneGone::class.java) { stale.manageWindow(pane, WindowCommand.Close(CloseTarget.WINDOW)) }
+    }
+
+    @Test fun breakPaneAndSessionRenameUseExplicitTargets() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { wire ->
+            commands += wire
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val pane = PaneRef("100:200", "\$3", "@2", "%1")
+        tmux.manageWindow(pane, WindowCommand.BreakPane)
+        tmux.manageWindow(pane, WindowCommand.RenameSession("work bench"))
+        assertTrue(commands[0].contains("break-pane -d -s '\\''\$3:@2.%1'\\'' -t '\\''\$3:'\\''"))
+        assertTrue(commands[1].contains("rename-session -t '\\''\$3'\\'' -- '\\''work bench'\\''"))
+    }
+
+    @Test fun layoutPresetsAndMovesUseExactTargetsWithoutReplacingWindows() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { wire ->
+            commands += wire
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val source = PaneRef("100:200", "\$3", "@2", "%1")
+        val destination = PaneRef("100:200", "\$4", "@8", "%9")
+        tmux.manageWindow(source, WindowCommand.ChooseLayout(LayoutPreset.EVEN_VERTICAL))
+        tmux.manageWindow(source, WindowCommand.MovePane(destination))
+        tmux.manageWindow(source, WindowCommand.MoveWindow(destination))
+        assertTrue(commands.all { it.contains("'if-shell' '-F' '-t' '\$3:@2.%1'") })
+        assertTrue(commands[0].contains("select-layout -t '\\''\$3:@2.%1'\\'' even-vertical"))
+        assertTrue(commands[1].contains("join-pane -d -f -v -s '\\''\$3:@2.%1'\\'' -t '\\''\$4:@8.%9'\\''"))
+        assertTrue(commands[2].contains("move-window -d -s '\\''\$3:@2'\\'' -t '\\''\$4:'\\''"))
+        assertThrows(IllegalArgumentException::class.java) {
+            tmux.manageWindow(source, WindowCommand.MovePane(destination.copy(window = source.window)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            tmux.manageWindow(source, WindowCommand.MoveWindow(destination.copy(session = source.session)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            tmux.manageWindow(source, WindowCommand.MoveWindow(destination.copy(server = "100:201")))
+        }
+        assertEquals(3, commands.size)
+    }
+
+    @Test fun commandInputMustBeOneLineAndNonempty() {
+        val tmux = Tmux { error("must not dispatch") }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        for (input in listOf(":", "display-message A\ndisplay-message B", "x\u001b")) {
+            assertThrows(IllegalArgumentException::class.java) { tmux.runWindowCommand(pane, input) }
+        }
+    }
+
     @Test fun rejectsControlCharactersBeforeSending() {
         val tmux = Tmux { error("must not dispatch") }
         val pane = PaneRef("100:200", "\$0", "@2", "%1")
         assertThrows(IllegalArgumentException::class.java) { tmux.send(pane, "yes\nno") }
-        assertThrows(IllegalArgumentException::class.java) { tmux.send(pane, "text\u001b") }
+        assertThrows(IllegalArgumentException::class.java) { tmux.send(pane, "text\u001b", appendEnter = false) }
+    }
+
+    @Test fun distinguishesLiteralTypingFromStandaloneKeysAndCombinedSend() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { command ->
+            commands += command
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        tmux.send(pane, "Escape", appendEnter = false)
+        tmux.press(pane, PaneKey.ESCAPE)
+        tmux.press(pane, PaneKey.ENTER)
+        tmux.press(pane, PaneKey.CTRL_ENTER)
+        tmux.send(pane, "reply")
+
+        assertTrue(commands.all { it.contains("'if-shell' '-F' '-t' '\$0:@2.%1'") &&
+            it.contains("#{==:#{pid}:#{start_time},100:200}") })
+        assertEquals(listOf(1, 1, 1, 1, 2), commands.map { Regex("send-keys").findAll(it).count() })
+        assertTrue(commands[0].contains(" -l -- "))
+        assertTrue(commands[1].contains(" Escape' '") && !commands[1].contains(" -l "))
+        assertTrue(commands[2].contains(" Enter' '") && !commands[2].contains(" -l "))
+        assertTrue(commands[3].contains(" C-Enter' '") && !commands[3].contains(" -l ") && !commands[3].contains(" Enter"))
+        assertTrue(commands[4].contains(" -l -- ") && commands[4].contains(" Enter' '"))
     }
 }

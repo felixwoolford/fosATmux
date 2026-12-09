@@ -43,6 +43,7 @@ class SshTmuxIntegrationTest {
                     val pane = tmux.listPanes().single()
                     assertEquals("agent test", pane.sessionName)
                     assertEquals("coding window", pane.windowName)
+                    assertTrue((pane.sessionCreatedAt ?: 0) > 0)
                     await { tmux.capture(pane.ref).contains("agent ready") }
                     val reply = "Literal 'quote' \"double\" \\ \$HOME ; #{pane_id} %1 & π 日本語"
                     tmux.send(pane.ref, reply)
@@ -53,6 +54,10 @@ class SshTmuxIntegrationTest {
                     assertEquals(pane.ref, columns[0].ref)
                     assertEquals(columns[0].geometry.width + 1, columns[1].geometry.left)
                     assertEquals(columns[0].geometry.top, columns[1].geometry.top)
+                    val swap = WindowCommand.SwapPanes(columns[1].ref)
+                    tmux.manageWindow(pane.ref, swap)
+                    assertEquals(columns.map { it.ref }.reversed(), tmux.listPanes().sortedBy { it.geometry.left }.map { it.ref })
+                    tmux.manageWindow(pane.ref, swap)
                     tmux.split(pane.ref, sideBySide = false)
                     val mixed = tmux.listPanes()
                     assertEquals(3, mixed.size)
@@ -60,9 +65,11 @@ class SshTmuxIntegrationTest {
                     val leftColumn = mixed.filter { it.geometry.left == 0 }.sortedBy { it.geometry.top }
                     assertEquals(2, leftColumn.size)
                     assertEquals(leftColumn[0].geometry.height + 1, leftColumn[1].geometry.top)
-                    localTmux(directory, "resize-pane", "-Z", "-t", pane.ref.target)
+                    tmux.manageWindow(pane.ref, WindowCommand.ChooseLayout(LayoutPreset.EVEN_HORIZONTAL))
+                    assertTrue(tmux.listPanes().all { it.geometry.top == 0 })
+                    tmux.toggleZoom(pane.ref)
                     assertTrue(tmux.listPanes().all { it.geometry.zoomed })
-                    localTmux(directory, "resize-pane", "-Z", "-t", pane.ref.target)
+                    tmux.toggleZoom(pane.ref)
 
                     proxy.dropConnections()
                     val resumed = awaitValue {
@@ -73,11 +80,61 @@ class SshTmuxIntegrationTest {
 
                     localTmux(directory, "kill-server")
                     await { tmux.listPanes().isEmpty() }
-                    localTmux(directory, "new-session", "-d", "-s", "replacement", "sleep 60")
+                    assertEquals("replacement", tmux.newSession("replacement"))
                     val replacement = tmux.listPanes().single().ref
                     assertEquals(pane.ref.pane, replacement.pane)
                     assertThrows(PaneGone::class.java) { tmux.split(pane.ref, sideBySide = true) }
                     assertEquals(1, tmux.listPanes().size)
+
+                    localTmux(directory, "new-session", "-d", "-s", "key probe",
+                        "stty raw -echo; printf '\\033[1;38;2;41;132;210;48;2;30;50;70mkey probe ready   \\033[0m\\r\\n'; " +
+                            "od -An -tx1 -N 8; sleep 30")
+                    val probe = tmux.listPanes().single { it.sessionName == "key probe" }.ref
+                    // Defaults must use the drawer's exact pane, not another session's current window.
+                    assertEquals("key probe|${probe.pane}", tmux.runWindowCommand(probe, "display-message -p '#{session_name}|#{pane_id}'"))
+                    tmux.renameWindow(probe, "probe's window")
+                    assertEquals("probe's window", tmux.listPanes().single { it.ref == probe }.windowName)
+                    assertThrows(TmuxError::class.java) { tmux.runWindowCommand(probe, "not-a-tmux-command") }
+                    await { tmux.capture(probe).contains("key probe ready") }
+                    val styled = parseTerminalSnapshot(tmux.capture(probe, styled = true)).first { it.text.startsWith("key probe ready") }
+                    assertTrue(styled.runs.any { it.style.bold && it.style.foreground == 0x2984D2 && it.style.background == 0x1E3246 })
+                    tmux.send(probe, "Escape", appendEnter = false)
+                    tmux.press(probe, PaneKey.ESCAPE)
+                    tmux.press(probe, PaneKey.ENTER)
+                    await { tmux.capture(probe).lineSequence().any { it.trim() == "45 73 63 61 70 65 1b 0d" } }
+
+                    tmux.newWindow(probe)
+                    val created = tmux.listPanes().single { it.ref.session == probe.session && it.ref.window != probe.window }
+                    assertEquals("key probe", created.sessionName)
+                    val activeWindow = tmux.runWindowCommand(probe, "list-windows -F '#{window_active}:#{window_id}'")
+                        .lineSequence().single { it.startsWith("1:") }.substringAfter(':')
+                    assertEquals(probe.window, activeWindow)
+                    val order = listOf(probe.window, created.ref.window)
+                    tmux.manageWindow(probe, WindowCommand.ReorderWindows(order, probe.window, created.ref.window))
+                    assertEquals(order.reversed(), tmux.listPanes().filter { it.ref.sessionKey == probe.sessionKey }
+                        .sortedBy { it.windowIndex }.map { it.ref.window })
+                    assertEquals(probe.window, tmux.runWindowCommand(probe, "list-windows -F '#{window_active}:#{window_id}'")
+                        .lineSequence().single { it.startsWith("1:") }.substringAfter(':'))
+                    assertEquals("cleanup session", tmux.newSession("cleanup session"))
+                    val cleanup = tmux.listPanes().single { it.sessionName == "cleanup session" }.ref
+                    tmux.manageWindow(cleanup, WindowCommand.RenameSession("drawer renamed"))
+                    tmux.split(cleanup, sideBySide = true)
+                    val child = tmux.listPanes().single { it.ref.windowKey == cleanup.windowKey && it.ref != cleanup }.ref
+                    tmux.newWindow(cleanup)
+                    val extra = tmux.listPanes().single { it.ref.session == cleanup.session && it.ref.window != cleanup.window }.ref
+                    tmux.manageWindow(child, WindowCommand.MovePane(extra))
+                    assertEquals(listOf(cleanup), tmux.listPanes().filter { it.ref.windowKey == cleanup.windowKey }.map { it.ref })
+                    assertEquals(extra.windowKey, tmux.listPanes().single { it.ref.pane == child.pane }.ref.windowKey)
+                    tmux.manageWindow(extra, WindowCommand.MoveWindow(probe))
+                    val moved = tmux.listPanes().filter { it.ref.window == extra.window }.map { it.ref }
+                    assertEquals(setOf(extra.pane, child.pane), moved.map { it.pane }.toSet())
+                    assertTrue(moved.all { it.session == probe.session })
+                    tmux.manageWindow(moved.single { it.pane == child.pane }, WindowCommand.Close(CloseTarget.PANE))
+                    tmux.manageWindow(moved.single { it.pane == extra.pane }, WindowCommand.Close(CloseTarget.WINDOW))
+                    assertEquals(listOf(cleanup), tmux.listPanes().filter { it.ref.session == cleanup.session }.map { it.ref })
+                    tmux.manageWindow(cleanup, WindowCommand.Close(CloseTarget.SESSION))
+                    assertTrue(tmux.listPanes().none { it.ref.session == cleanup.session })
+                    assertEquals("key probe", tmux.listPanes().single { it.ref == probe }.sessionName)
                 }
             }
         } finally {
