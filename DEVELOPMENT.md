@@ -32,6 +32,19 @@ For the optional JVM integration test, run `scripts/test-ssh.sh` in a disposable
 
 This container has no `/dev/kvm`. The software emulator did not finish booting within six minutes and was removed along with its system image. Use a physical phone or create an AVD with Android Studio's Device Manager on a KVM-capable host. Use the phone for a real Wi-Fi-to-cellular handoff test.
 
+## Pi workflow prototype
+
+Build and test this flow in the focused pane before extracting the reusable parts into the workflow framework. Keep Pi-specific bindings and shortcuts out of the general-purpose defaults. Build it in steps:
+
+- **Directory navigation:** Swipe up in a focused pane, then tap **Files**. The file browser takes the place of the output above the composer. It starts at tmux's `pane_current_path` and lists entries over SFTP on the existing SSH connection, without typing into the pane. **Up**, **Pane dir**, and **Home** navigate; **Copy path** copies the displayed directory to Android's clipboard. If tmux can't report the path, or SFTP can't see it (e.g. a different filesystem namespace), try **Home**. Use **Pane** or Android Back to return to the output, preserving both the reply draft and the terminal's scroll position. Send and remote keys are disabled while browsing. SFTP must be enabled on the SSH host for Files, but not for tmux itself.
+- **Other side tasks:** Reuse that temporary area above the composer for things like file previews (`cat`), opening files in a separate editor pane (`vim`), or explicit copy/move/delete (`cp`, `mv`, `rm`) actions. Confirm destructive actions against the exact remote path. Keep browsing separate from **Open shell here**, changing an existing shell's directory, or starting a different Pi project. Never send shell commands blindly to a pane that might be running Pi.
+- **Pi input:** Make Vim-style editing and submission easy without typing control keys into the draft. Keep typing, Esc, and submission distinct; offer a configurable submit key for setups that support Ctrl+Enter. Explore multiline drafts and dictation into the local draft, with explicit send.
+- **Command keyboard:** Add an explicit keyboard show/hide control that leaves the composer and draft in place. Start with the Android keyboard plus a Termux-style row for keys like Esc, Ctrl, Tab, arrows, and common shell/coding punctuation instead of building a separate Android keyboard first.
+- **Local clipboard:** Make copying selected pane output and pasting from Android's clipboard easy. Paste into the editable draft by default without sending or pressing Enter.
+- **Pi slash commands:** Start with an editable shortcut list including `/model`. Prefill the draft for commands that take arguments; distinguish filling text from actually dispatching a command to Pi.
+
+Ideas to try once the basics work: pinned/recent project directories per host, **Open Pi here** in a new pane without disturbing the current agent, and a quick way to copy the current path.
+
 ## Later idea: installable workflows
 
 Keep the base app and its workflow framework open source. A future app-store build could let users import a workflow plugin from their own repository without editing, forking, or rebuilding the app. Forking and compiling against the same framework should remain an option for deeper customization. The Pi workflow can be the first example of how both paths fit together.

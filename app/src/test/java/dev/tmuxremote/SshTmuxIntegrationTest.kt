@@ -27,7 +27,12 @@ class SshTmuxIntegrationTest {
         val fingerprint = fingerprintOf(Base64.getDecoder().decode(hostKey))
         val identity = identity()
         File(env.getValue("TMUX_TEST_SSH_AUTHORIZED_KEYS")).writeText(identity.authorizedKey + "\n")
-        localTmux(directory, "new-session", "-d", "-s", "agent test", "-n", "coding window", "-x", "180", "-y", "24",
+        val paneDir = File(directory, "files ' ? * \\")
+        val childDir = File(paneDir, "question?")
+        check(childDir.mkdirs())
+        File(childDir, "hello.txt").writeText("fixture")
+        File(paneDir, "README.txt").writeText("fixture")
+        localTmux(directory, "new-session", "-d", "-s", "agent test", "-n", "coding window", "-x", "180", "-y", "24", "-c", paneDir.path,
             "stty -echo; printf 'agent ready\\n'; cat")
         try {
             DropProxy(port!!).use { proxy ->
@@ -45,6 +50,14 @@ class SshTmuxIntegrationTest {
                     assertEquals("coding window", pane.windowName)
                     assertTrue((pane.sessionCreatedAt ?: 0) > 0)
                     await { tmux.capture(pane.ref).contains("agent ready") }
+                    val path = tmux.currentDirectory(pane.ref)
+                    assertEquals(paneDir.canonicalPath, path)
+                    assertEquals(listOf(DirectoryEntry(childDir.name, EntryKind.DIRECTORY), DirectoryEntry("README.txt", EntryKind.FILE)),
+                        ssh.listDirectory(path).entries)
+                    assertEquals(listOf(DirectoryEntry("hello.txt", EntryKind.FILE)),
+                        ssh.listDirectory(remoteChild(path!!, childDir.name)).entries)
+                    assertThrows(IOException::class.java) { ssh.listDirectory(remoteChild(path, "README.txt")) }
+                    assertEquals(path, tmux.currentDirectory(pane.ref))
                     val reply = "Literal 'quote' \"double\" \\ \$HOME ; #{pane_id} %1 & π 日本語"
                     tmux.send(pane.ref, reply)
                     await { tmux.capture(pane.ref).lineSequence().any { it == reply } }

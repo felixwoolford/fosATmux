@@ -2,6 +2,7 @@ package dev.tmuxremote
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
@@ -52,6 +53,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -101,7 +103,12 @@ internal fun PaneScreen(
     var optionsOpen by remember { mutableStateOf(false) }
     var keysOpen by remember { mutableStateOf(false) }
     var composing by rememberSaveable { mutableStateOf(false) }
+    var filesOpen by remember { mutableStateOf(false) }
     var reply by rememberSaveable { mutableStateOf("") }
+    val outputState = rememberPaneOutputState(remote.preview)
+    LaunchedEffect(filesOpen) {
+        if (!filesOpen) outputState.restoreScroll()
+    }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -116,9 +123,12 @@ internal fun PaneScreen(
             focus.clearFocus()
             composing = false
         }
+        filesOpen = false
         keysOpen = false
     }
-    BackHandler(enabled = composing && !remote.busy, onBack = ::closeComposer)
+    BackHandler(enabled = composing && !remote.busy) {
+        if (filesOpen) filesOpen = false else closeComposer()
+    }
 
     fun resizeText(change: Int) {
         textSize = (textSize + change).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)
@@ -205,10 +215,14 @@ internal fun PaneScreen(
         }
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // Leave some room for output in short windows rather than reserving a full keyboard height.
-            val dockHeight = (maxHeight - 220.dp).coerceIn(0.dp, 248.dp)
+            val dockHeight = if (filesOpen) 0.dp else (maxHeight - 220.dp).coerceIn(0.dp, 248.dp)
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    PaneOutput(Modifier.fillMaxSize(), remote.preview, wrap, textSize, colors, showGrip = !composing)
+                    if (filesOpen) {
+                        PaneFiles(Modifier.fillMaxSize(), remote.online) { remote.readDirectory(revision, ref, it) }
+                    } else {
+                        PaneOutput(Modifier.fillMaxSize(), outputState, remote.preview, wrap, textSize, colors, showGrip = !composing)
+                    }
                     if (!composing) {
                         ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
                     }
@@ -220,13 +234,23 @@ internal fun PaneScreen(
                         OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth(),
                             singleLine = true, label = { Text("Reply to pane") })
                         Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { sendInput(true) }, enabled = canAct && reply.isNotBlank()) { Text("Send + Enter") }
+                            val canSend = canAct && !filesOpen
+                            Button(onClick = { sendInput(true) }, enabled = canSend && reply.isNotBlank()) { Text("Send + Enter") }
                             Box {
-                                OutlinedButton(onClick = { keysOpen = true }, enabled = canAct) { Text("Keys") }
-                                PaneKeysMenu(keysOpen, canAct, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
+                                OutlinedButton(onClick = { keysOpen = true }, enabled = canSend) { Text("Keys") }
+                                PaneKeysMenu(keysOpen, canSend, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
+                            }
+                            OutlinedButton(onClick = {
+                                keyboard?.hide()
+                                focus.clearFocus()
+                                keysOpen = false
+                                if (!filesOpen) outputState.saveScroll()
+                                filesOpen = !filesOpen
+                            }, enabled = filesOpen || canAct, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                                Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
                             }
                         }
-                        // The keyboard covers the dock instead of stacking another inset below it.
+                        // Files uses the spare space while the keyboard is hidden; the IME still fits below the controls.
                         Spacer(Modifier.fillMaxWidth().heightIn(min = dockHeight).windowInsetsBottomHeight(WindowInsets.ime))
                     }
                 }
@@ -275,24 +299,52 @@ private fun PaneKeysMenu(
     }
 }
 
+private class PaneOutputState(val horizontal: ScrollState) {
+    val vertical = LazyListState()
+    var heldOutput by mutableStateOf<List<TerminalLine>?>(null)
+    var savedScroll by mutableStateOf<Pair<Int, Int>?>(null)
+        private set
+
+    fun saveScroll() {
+        savedScroll = vertical.firstVisibleItemIndex to vertical.firstVisibleItemScrollOffset
+    }
+
+    suspend fun restoreScroll() {
+        val (index, offset) = savedScroll ?: return
+        // Restore against the pane's own viewport, not the transient layout while swapping in Files.
+        withFrameNanos { }
+        vertical.scrollToItem(index, offset)
+        savedScroll = null
+    }
+}
+
+@Composable
+private fun rememberPaneOutputState(output: List<TerminalLine>?): PaneOutputState {
+    // Keep paused output and scroll while Files is open, but don't restore a stale snapshot after restart.
+    val horizontal = rememberScrollState()
+    val state = remember(horizontal) { PaneOutputState(horizontal) }
+    val vertical = state.vertical
+    val latest by rememberUpdatedState(output)
+    LaunchedEffect(vertical) {
+        snapshotFlow {
+            if (state.savedScroll == null) vertical.firstVisibleItemIndex == 0 && vertical.firstVisibleItemScrollOffset == 0
+            else null
+        }.collect { atLatest ->
+            if (atLatest == true) state.heldOutput = null
+            else if (atLatest == false && state.heldOutput == null) state.heldOutput = latest
+        }
+    }
+    return state
+}
+
 @Composable
 private fun PaneOutput(
-    modifier: Modifier, output: List<TerminalLine>?, wrap: Boolean, textSize: Int, colors: Boolean, showGrip: Boolean,
+    modifier: Modifier, state: PaneOutputState, output: List<TerminalLine>?, wrap: Boolean, textSize: Int,
+    colors: Boolean, showGrip: Boolean,
 ) {
-    // A paused snapshot is not persisted, so reopen at the newest output rather than a stale index.
-    val vertical = remember { LazyListState() }
-    val horizontal = rememberScrollState()
-    val latest by rememberUpdatedState(output)
-    var heldOutput by remember { mutableStateOf<List<TerminalLine>?>(null) }
+    val vertical = state.vertical
     val scope = rememberCoroutineScope()
-    LaunchedEffect(vertical) {
-        snapshotFlow { vertical.firstVisibleItemIndex == 0 && vertical.firstVisibleItemScrollOffset == 0 }
-            .collect { atLatest ->
-                if (atLatest) heldOutput = null
-                else if (heldOutput == null) heldOutput = latest
-            }
-    }
-    val display = heldOutput ?: output ?: waitingForOutput
+    val display = state.heldOutput ?: output ?: waitingForOutput
     val lines = remember(display, colors) { display.asReversed().map { line -> line.annotated(colors) } }
     val style = terminalTextStyle(textSize, colors)
     // The closed grip's hit area overlaps the pane, but its visible pill stays below the last line.
@@ -310,7 +362,7 @@ private fun PaneOutput(
             val measured = with(LocalDensity.current) { widthPx.coerceAtMost(32_760).toDp() }
             maxOf(viewportWidth, measured + 16.dp)
         }
-        val viewport = if (wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(horizontal)
+        val viewport = if (wrap) Modifier.fillMaxSize() else Modifier.fillMaxSize().horizontalScroll(state.horizontal)
         val direction = if (wrap) LocalLayoutDirection.current else LayoutDirection.Ltr
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
             Box(viewport) {
@@ -325,11 +377,11 @@ private fun PaneOutput(
                 }
             }
         }
-        if (heldOutput != null) {
+        if (state.heldOutput != null) {
             Button(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), onClick = {
                 scope.launch {
                     vertical.scrollToItem(0)
-                    heldOutput = null
+                    state.heldOutput = null
                 }
             }) { Text("Jump to latest") }
         }

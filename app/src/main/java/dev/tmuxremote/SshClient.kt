@@ -1,11 +1,13 @@
 package dev.tmuxremote
 
 import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.HostKeyRepository
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.Session
+import com.jcraft.jsch.SftpException
 import com.jcraft.jsch.UserInfo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -100,6 +102,49 @@ internal class SshClient(private val host: SshHost, private val identity: SshIde
         } catch (e: SshDisconnected) {
             close()
             throw e
+        } finally {
+            channel?.disconnect()
+        }
+    }
+
+    fun listDirectory(path: String?): DirectoryListing {
+        val active = connect()
+        var channel: ChannelSftp? = null
+        try {
+            channel = active.openChannel("sftp") as ChannelSftp
+            channel.connect(5_000)
+            val resolved = path ?: channel.home
+            if (!isAbsoluteRemotePath(resolved)) throw IOException("SFTP did not return an absolute directory path.")
+            val directory = resolved.trimEnd('/').ifEmpty { "/" }
+            val entries = mutableListOf<DirectoryEntry>()
+            var truncated = false
+            channel.ls(sftpDirectoryArgument(directory)) { entry ->
+                if (!isRemoteEntryName(entry.filename)) return@ls ChannelSftp.LsEntrySelector.CONTINUE
+                if (entries.size == 2_000) {
+                    truncated = true
+                    return@ls ChannelSftp.LsEntrySelector.BREAK
+                }
+                val kind = when {
+                    entry.attrs.isDir -> EntryKind.DIRECTORY
+                    entry.attrs.isLink -> EntryKind.LINK
+                    else -> EntryKind.FILE
+                }
+                entries += DirectoryEntry(entry.filename, kind)
+                ChannelSftp.LsEntrySelector.CONTINUE
+            }
+            return DirectoryListing(directory, entries.distinctBy { it.name }.sortedWith(
+                compareBy<DirectoryEntry> { it.kind.ordinal }.thenBy { it.name.lowercase() }.thenBy { it.name }), truncated)
+        } catch (e: JSchException) {
+            if (!active.isConnected) throw SshDisconnected(e)
+            throw IOException("Could not open SFTP on this host. Check that the SSH server enables it.", e)
+        } catch (e: SftpException) {
+            if (!active.isConnected || e.id == ChannelSftp.SSH_FX_CONNECTION_LOST) throw SshDisconnected(e)
+            val message = when (e.id) {
+                ChannelSftp.SSH_FX_NO_SUCH_FILE -> "That directory is not visible over SFTP."
+                ChannelSftp.SSH_FX_PERMISSION_DENIED -> "SFTP does not have permission to list that directory."
+                else -> "Could not list that directory over SFTP."
+            }
+            throw IOException(message, e)
         } finally {
             channel?.disconnect()
         }

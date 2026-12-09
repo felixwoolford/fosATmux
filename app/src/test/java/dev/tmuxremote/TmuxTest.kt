@@ -57,6 +57,20 @@ class TmuxTest {
         assertEquals(1, calls)
     }
 
+    @Test fun readsTheSelectedPaneDirectoryWithoutTouchingItsInput() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val tmux = Tmux { command ->
+            assertTrue(command.contains("'if-shell' '-F' '-t' '\$0:@2.%1'"))
+            assertTrue(command.contains("display-message -p -t '\\''\$0:@2.%1'\\'' '\\''#{pane_current_path}'\\''"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n/home/reviewer/a 'path' \n\n", "")
+        }
+        assertEquals("/home/reviewer/a 'path' \n", tmux.currentDirectory(pane))
+        assertEquals(null, Tmux { CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n\n", "") }.currentDirectory(pane))
+        assertThrows(PaneGone::class.java) {
+            Tmux { CommandResult(0, "__TMUX_ANDROID_TARGET_GONE__\n", "") }.currentDirectory(pane)
+        }
+    }
+
     @Test fun requestsStyledCaptureAndFallsBackOnAnOlderTmux() {
         val commands = mutableListOf<String>()
         val tmux = Tmux { command ->

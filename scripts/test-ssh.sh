@@ -32,6 +32,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 UsePAM yes
 DisableForwarding yes
+Subsystem sftp internal-sftp
 StrictModes no
 SetEnv TMUX_TMPDIR=$fixture
 EOF

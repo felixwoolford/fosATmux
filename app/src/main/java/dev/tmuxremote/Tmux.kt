@@ -104,6 +104,10 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         return output.trimEnd('\r', '\n')
     }
 
+    fun currentDirectory(pane: PaneRef): String? =
+        guarded(pane, "display-message -p -t ${quote(pane.target)} '#{pane_current_path}'")
+            .removeSuffix("\n").takeIf(::isAbsoluteRemotePath)
+
     fun split(pane: PaneRef, sideBySide: Boolean) {
         val direction = if (sideBySide) "-h" else "-v"
         guarded(pane, "split-window -d $direction -t ${quote(pane.target)}")

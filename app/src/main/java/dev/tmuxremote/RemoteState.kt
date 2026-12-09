@@ -11,9 +11,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
 /** UI state is confined to the main thread; SSH operations are serialized off it. */
@@ -269,6 +271,27 @@ internal class RemoteState(context: Context) {
         return feedback
     }
 
+    suspend fun readDirectory(version: Int, pane: PaneRef, target: DirectoryTarget): DirectoryListing {
+        val host = activeHost?.ssh ?: throw SshDisconnected()
+        val key = identity ?: throw SshDisconnected()
+        if (!online || version != revision || selected != pane) throw SshDisconnected()
+        val listing = withTimeoutOrNull(15_000) {
+            withClient(host, key, version) { ssh ->
+                runInterruptible {
+                    val path = when (target) {
+                        DirectoryTarget.Pane -> Tmux(ssh::execute).currentDirectory(pane)
+                            ?: throw IOException("tmux couldn't report the pane directory. Try Home instead.")
+                        DirectoryTarget.Home -> null
+                        is DirectoryTarget.Path -> target.value
+                    }
+                    ssh.listDirectory(path)
+                }
+            }
+        } ?: throw IOException("Directory listing timed out. Try again.")
+        if (version != revision || selected != pane) throw PaneGone()
+        return listing
+    }
+
     suspend fun split(version: Int, pane: PaneRef, sideBySide: Boolean) =
         mutate(version, pane, "Pane split.") { it.split(pane, sideBySide) }
 
@@ -307,6 +330,9 @@ internal class RemoteState(context: Context) {
     }
 
     private suspend fun <T> remote(host: SshHost, key: SshIdentity, version: Int, call: (Tmux) -> T): T =
+        withClient(host, key, version) { ssh -> call(Tmux(ssh::execute)) }
+
+    private suspend fun <T> withClient(host: SshHost, key: SshIdentity, version: Int, call: suspend (SshClient) -> T): T =
         withContext(Dispatchers.IO) {
             lock.withLock {
                 if (clientRevision != version || client == null) {
@@ -314,7 +340,7 @@ internal class RemoteState(context: Context) {
                     client = SshClient(host, key)
                     clientRevision = version
                 }
-                call(Tmux(client!!::execute))
+                call(client!!)
             }
         }
 
