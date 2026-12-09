@@ -13,12 +13,17 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -50,8 +55,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -200,25 +203,31 @@ internal fun PaneScreen(
                 remote.actionNote?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            PaneOutput(Modifier.fillMaxSize(), remote.preview, wrap, textSize, colors, showGrip = !composing)
-            if (!composing) {
-                ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
-            }
-        }
-
-        if (composing) {
-            val field = remember { FocusRequester() }
-            LaunchedEffect(field) { field.requestFocus() }
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 4.dp)) {
-                ComposerGrip(Modifier.align(Alignment.CenterHorizontally), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
-                OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth().focusRequester(field),
-                    singleLine = true, label = { Text("Reply to pane") })
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { sendInput(true) }, enabled = canAct && reply.isNotBlank()) { Text("Send + Enter") }
-                    Box {
-                        OutlinedButton(onClick = { keysOpen = true }, enabled = canAct) { Text("Keys") }
-                        PaneKeysMenu(keysOpen, canAct, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            // Leave some room for output in short windows rather than reserving a full keyboard height.
+            val dockHeight = (maxHeight - 220.dp).coerceIn(0.dp, 248.dp)
+            Column(Modifier.fillMaxSize()) {
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    PaneOutput(Modifier.fillMaxSize(), remote.preview, wrap, textSize, colors, showGrip = !composing)
+                    if (!composing) {
+                        ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
+                    }
+                }
+                if (composing) {
+                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .padding(horizontal = 8.dp)) {
+                        ComposerGrip(Modifier.align(Alignment.CenterHorizontally), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
+                        OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth(),
+                            singleLine = true, label = { Text("Reply to pane") })
+                        Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { sendInput(true) }, enabled = canAct && reply.isNotBlank()) { Text("Send + Enter") }
+                            Box {
+                                OutlinedButton(onClick = { keysOpen = true }, enabled = canAct) { Text("Keys") }
+                                PaneKeysMenu(keysOpen, canAct, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
+                            }
+                        }
+                        // The keyboard covers the dock instead of stacking another inset below it.
+                        Spacer(Modifier.fillMaxWidth().heightIn(min = dockHeight).windowInsetsBottomHeight(WindowInsets.ime))
                     }
                 }
             }

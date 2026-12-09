@@ -124,11 +124,12 @@ private fun RemoteScreen(remote: RemoteState, sessionBrowser: SessionBrowserStat
     }
 
     Scaffold { padding ->
-        val screen = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()
+        val edgePadded = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+        val screen = edgePadded.imePadding()
         if (browsing) {
             if (selected != null) {
                 key(active?.id, revision, selected) {
-                    PaneScreen(screen, remote, revision, selected,
+                    PaneScreen(edgePadded, remote, revision, selected,
                         onSplit = { leavePane(selected, returnToOrigin = false) }, onHosts = { managing = true })
                 }
                 return@Scaffold
