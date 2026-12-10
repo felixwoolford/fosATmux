@@ -87,6 +87,7 @@ import kotlinx.coroutines.launch
 
 internal const val MIN_TEXT_SIZE = 6
 internal const val MAX_TEXT_SIZE = 22
+private const val DEFAULT_DRAFT_TEXT_SIZE = 8
 private val terminalForeground = Color(0xFFE4E8EE)
 private val terminalBackground = Color(0xFF151A21)
 private val paneBarForeground = Color(0xFF0D200D)
@@ -104,6 +105,9 @@ internal fun PaneScreen(
     var wrap by remember { mutableStateOf(preferences.getBoolean("wrap", true)) }
     var colors by remember { mutableStateOf(preferences.getBoolean("terminal-colors", true)) }
     var textSize by remember { mutableIntStateOf(preferences.getInt("font-size", 14).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)) }
+    var draftTextSize by remember {
+        mutableIntStateOf(preferences.getInt("draft-font-size", DEFAULT_DRAFT_TEXT_SIZE).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE))
+    }
     var optionsOpen by remember { mutableStateOf(false) }
     var keysOpen by remember { mutableStateOf(false) }
     var composing by rememberSaveable { mutableStateOf(false) }
@@ -134,9 +138,12 @@ internal fun PaneScreen(
         if (filesOpen) filesOpen = false else closeComposer()
     }
 
+    fun saveOutputTextSize(size: Int) {
+        preferences.edit().putInt("font-size", size).apply()
+    }
     fun resizeText(change: Int) {
         textSize = (textSize + change).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)
-        preferences.edit().putInt("font-size", textSize).apply()
+        saveOutputTextSize(textSize)
     }
     fun split(sideBySide: Boolean) {
         optionsOpen = false
@@ -231,7 +238,8 @@ internal fun PaneScreen(
                             if (filesOpen) {
                                 PaneFiles(Modifier.fillMaxSize(), remote.online) { remote.readDirectory(revision, ref, it) }
                             } else {
-                                PaneOutput(Modifier.fillMaxSize(), outputState, remote.preview, wrap, textSize, colors, showGrip = !composing)
+                                PaneOutput(Modifier.fillMaxSize().pinchFontSize(textSize, onResize = { textSize = it },
+                                    onFinish = ::saveOutputTextSize), outputState, remote.preview, wrap, textSize, colors, showGrip = !composing)
                             }
                             if (!composing) {
                                 ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
@@ -252,9 +260,10 @@ internal fun PaneScreen(
                                     }
                                 }
                                 OutlinedTextField(reply, { reply = normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH) },
-                                    Modifier.fillMaxWidth().heightIn(max = draftHeight), minLines = 1,
-                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
-                                        fontSize = 8.sp, lineHeight = 12.sp), label = { Text("Reply to pane") },
+                                    Modifier.fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
+                                        onResize = { draftTextSize = it }, onFinish = { preferences.edit().putInt("draft-font-size", it).apply() }),
+                                    minLines = 1, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
+                                        fontSize = draftTextSize.sp, lineHeight = (draftTextSize + 4).sp), label = { Text("Reply to pane") },
                                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
                                         autoCorrectEnabled = false, imeAction = ImeAction.None))
                                 key(filesOpen) {
