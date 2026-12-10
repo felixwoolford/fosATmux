@@ -238,6 +238,23 @@ class TmuxTest {
         assertThrows(IllegalArgumentException::class.java) { tmux.send(pane, "text\u001b", appendEnter = false) }
     }
 
+    @Test fun modifiersAreSentAsPartOfOneTargetedKey() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { command ->
+            commands += command
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        tmux.press(pane, PaneKey.ENTER, PaneModifier.CTRL)
+        tmux.press(pane, PaneKey.ESCAPE, PaneModifier.ALT)
+        tmux.press(pane, PaneKey.ENTER, PaneModifier.SHIFT)
+        assertEquals(listOf("C-Enter", "M-Escape", "S-Enter"), commands.map {
+            assertTrue(it.contains("'if-shell' '-F' '-t' '\$0:@2.%1'"))
+            assertEquals(1, Regex("send-keys").findAll(it).count())
+            Regex(" ([CMS]-\\w+)' '").find(it)?.groupValues?.get(1)
+        })
+    }
+
     @Test fun distinguishesLiteralTypingFromStandaloneKeysAndCombinedSend() {
         val commands = mutableListOf<String>()
         val tmux = Tmux { command ->

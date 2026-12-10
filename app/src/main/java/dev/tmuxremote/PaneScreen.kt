@@ -39,13 +39,14 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -145,12 +146,10 @@ internal fun PaneScreen(
             }
         }
     }
-    fun sendInput(appendEnter: Boolean) {
+    fun typeReply() {
         val text = reply
-        scope.launch { if (remote.send(revision, ref, text, appendEnter) && reply == text) reply = "" }
+        scope.launch { if (remote.send(revision, ref, text, appendEnter = false) && reply == text) reply = "" }
     }
-
-    val typeOnly = { sendInput(false) }
     val pressKey: (PaneKey) -> Unit = { key -> scope.launch { remote.press(revision, ref, key) } }
 
     Column(modifier) {
@@ -203,7 +202,7 @@ internal fun PaneScreen(
                     DropdownMenuItem(text = { Text("Split top / bottom") }, enabled = canAct, onClick = { split(false) })
                 }
                 if (!composing) {
-                    PaneKeysMenu(keysOpen, canAct, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
+                    PaneKeysMenu(keysOpen, canAct, reply.isNotBlank(), { keysOpen = false }, ::typeReply, pressKey)
                 }
             }
         }
@@ -232,26 +231,26 @@ internal fun PaneScreen(
                 if (composing) {
                     Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
                         .padding(horizontal = 8.dp)) {
-                        ComposerGrip(Modifier.align(Alignment.CenterHorizontally), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
+                        Box(Modifier.fillMaxWidth().height(36.dp)) {
+                            ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
+                            TextButton(onClick = {
+                                keyboard?.hide()
+                                focus.clearFocus()
+                                if (!filesOpen) outputState.saveScroll()
+                                filesOpen = !filesOpen
+                            }, modifier = Modifier.align(Alignment.CenterEnd).height(36.dp), enabled = filesOpen || canAct,
+                                contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
+                            }
+                        }
                         OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth(),
                             singleLine = true, label = { Text("Reply to pane") },
                             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
-                        Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val canSend = canAct && !filesOpen
-                            Button(onClick = { sendInput(true) }, enabled = canSend && reply.isNotBlank()) { Text("Send + Enter") }
-                            Box {
-                                OutlinedButton(onClick = { keysOpen = true }, enabled = canSend) { Text("Keys") }
-                                PaneKeysMenu(keysOpen, canSend, reply.isNotBlank(), { keysOpen = false }, typeOnly, pressKey)
-                            }
-                            OutlinedButton(onClick = {
-                                keyboard?.hide()
-                                focus.clearFocus()
-                                keysOpen = false
-                                if (!filesOpen) outputState.saveScroll()
-                                filesOpen = !filesOpen
-                            }, enabled = filesOpen || canAct, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                                Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
-                            }
+                        key(filesOpen) {
+                            PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
+                                onSend = ::typeReply, onKey = { input, modifier ->
+                                    scope.launch { remote.press(revision, ref, input, modifier) }
+                                })
                         }
                         // Files uses the spare space while the keyboard is hidden; the IME still fits below the controls.
                         Spacer(Modifier.fillMaxWidth().heightIn(min = dockHeight).windowInsetsBottomHeight(WindowInsets.ime))

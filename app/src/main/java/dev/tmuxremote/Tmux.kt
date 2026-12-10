@@ -53,6 +53,12 @@ internal enum class PaneKey(val tmuxName: String, val label: String) {
     CTRL_ENTER("C-Enter", "Ctrl+Enter"),
 }
 
+internal enum class PaneModifier(val prefix: String, val label: String) {
+    CTRL("C-", "Ctrl"),
+    ALT("M-", "Alt"),
+    SHIFT("S-", "Shift"),
+}
+
 internal enum class CloseTarget(val label: String) { PANE("pane"), WINDOW("window"), SESSION("session") }
 
 internal enum class LayoutPreset(val label: String, val tmuxName: String) {
@@ -122,8 +128,8 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         guarded(pane, if (appendEnter) "$type ; ${keyCommand(pane, PaneKey.ENTER)}" else type)
     }
 
-    fun press(pane: PaneRef, key: PaneKey) {
-        guarded(pane, keyCommand(pane, key))
+    fun press(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) {
+        guarded(pane, keyCommand(pane, key, modifier))
     }
 
     fun runWindowCommand(pane: PaneRef, input: String): String {
@@ -260,7 +266,8 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         return name
     }
 
-    private fun keyCommand(pane: PaneRef, key: PaneKey) = "send-keys -t ${quote(pane.target)} ${key.tmuxName}"
+    private fun keyCommand(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) =
+        "send-keys -t ${quote(pane.target)} ${modifier?.prefix.orEmpty()}${key.tmuxName}"
 
     private fun guarded(pane: PaneRef, operation: String, input: String? = null): String {
         // Check inside the same tmux command queue. Pane IDs are reused after a server restart.

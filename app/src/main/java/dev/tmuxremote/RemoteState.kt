@@ -298,8 +298,10 @@ internal class RemoteState(context: Context) {
     suspend fun send(version: Int, pane: PaneRef, text: String, appendEnter: Boolean) =
         mutate(version, pane, if (appendEnter) "Input sent." else "Text typed.") { it.send(pane, text, appendEnter) }
 
-    suspend fun press(version: Int, pane: PaneRef, key: PaneKey) =
-        mutate(version, pane, "${key.label} sent.") { it.press(pane, key) }
+    suspend fun press(version: Int, pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null): Boolean {
+        val label = modifier?.let { "${it.label}+${key.label}" } ?: key.label
+        return mutate(version, pane, "$label sent.") { it.press(pane, key, modifier) }
+    }
 
     private suspend fun mutate(version: Int, pane: PaneRef, success: String, operation: (Tmux) -> Unit): Boolean {
         val host = activeHost?.ssh ?: return false
