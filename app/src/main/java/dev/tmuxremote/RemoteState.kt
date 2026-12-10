@@ -303,6 +303,9 @@ internal class RemoteState(context: Context) {
         return mutate(version, pane, "$label sent.") { it.press(pane, key, modifier) }
     }
 
+    suspend fun runKeyMacro(version: Int, pane: PaneRef, macro: PaneKeyMacro) =
+        mutate(version, pane, "Key macro sent.") { it.runKeyMacro(pane, macro) }
+
     private suspend fun mutate(version: Int, pane: PaneRef, success: String, operation: (Tmux) -> Unit): Boolean {
         val host = activeHost?.ssh ?: return false
         val key = identity ?: return false

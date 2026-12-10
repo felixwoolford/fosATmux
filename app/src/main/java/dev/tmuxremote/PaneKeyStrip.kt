@@ -38,7 +38,7 @@ private val keyPadding = PaddingValues(horizontal = 2.dp)
 @Composable
 internal fun PaneKeyStrip(
     canAct: Boolean, hasDraft: Boolean, onDraft: (String) -> Unit,
-    onSend: () -> Unit, onKey: (PaneKey, PaneModifier?) -> Unit,
+    onSend: () -> Unit, onKey: (PaneKey, PaneModifier?) -> Unit, onMacro: (PaneKeyMacro) -> Unit,
 ) {
     var armed by remember { mutableStateOf<PaneModifier?>(null) }
     var modifiersOpen by remember { mutableStateOf(false) }
@@ -50,7 +50,7 @@ internal fun PaneKeyStrip(
 
     Row(Modifier.fillMaxWidth().height(PANE_KEY_STRIP_HEIGHT).padding(bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        DraftMacros(Modifier.weight(1f), hasDraft, onDraft)
+        PaneMacros(Modifier.weight(1f), canAct, hasDraft, onDraft, onMacro)
         Box(Modifier.weight(1f)) {
             val selected = armed
             if (selected == null) {
@@ -84,44 +84,80 @@ internal fun PaneKeyStrip(
     }
 }
 
+private enum class MacroEditor(val title: String, val label: String, val help: String) {
+    DRAFT("Draft macros", "One draft shortcut per line", "For example, /model. These fill the draft without sending."),
+    KEYS("Key macros", "One key macro per line", "Try :i send for INSERT, or :i send enter to also press Enter. Quote text with spaces. Keys: Enter, Esc, Ctrl+Enter, and other single modifiers."),
+}
+
 @Composable
-private fun DraftMacros(modifier: Modifier, hasDraft: Boolean, onDraft: (String) -> Unit) {
+private fun PaneMacros(
+    modifier: Modifier, canAct: Boolean, hasDraft: Boolean,
+    onDraft: (String) -> Unit, onMacro: (PaneKeyMacro) -> Unit,
+) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("pane-macros", Context.MODE_PRIVATE) }
-    var macros by remember(prefs) { mutableStateOf(prefs.getString("entries", "").orEmpty()) }
+    var drafts by remember(prefs) { mutableStateOf(prefs.getString("entries", "").orEmpty()) }
+    var keys by remember(prefs) { mutableStateOf(prefs.getString("key-entries", "").orEmpty()) }
+    val keyMacros = remember(keys) {
+        keys.lineSequence().mapNotNull { runCatching { PaneKeyMacro.parse(it) }.getOrNull() }.toList()
+    }
     var open by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<MacroEditor?>(null) }
+    var editedText by remember { mutableStateOf("") }
     var replaceWith by remember { mutableStateOf<String?>(null) }
+
+    fun edit(kind: MacroEditor, text: String) {
+        open = false
+        editedText = text
+        editing = kind
+    }
 
     Box(modifier) {
         OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth(), contentPadding = keyPadding) {
             Text("Macros", maxLines = 1)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            macros.lineSequence().filter { it.isNotBlank() }.forEach { macro ->
+            drafts.lineSequence().filter { it.isNotBlank() }.forEach { macro ->
                 DropdownMenuItem(text = { Text(macro, maxLines = 1, overflow = TextOverflow.Ellipsis) }, onClick = {
                     open = false
                     if (hasDraft) replaceWith = macro else onDraft(macro)
                 })
             }
-            DropdownMenuItem(text = { Text("Edit macros…") }, onClick = { open = false; editing = macros })
+            keyMacros.forEach { macro ->
+                DropdownMenuItem(text = { Text("Run ${macro.source}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    enabled = canAct, onClick = { open = false; onMacro(macro) })
+            }
+            DropdownMenuItem(text = { Text("Edit draft macros…") }, onClick = { edit(MacroEditor.DRAFT, drafts) })
+            DropdownMenuItem(text = { Text("Edit key macros…") }, onClick = { edit(MacroEditor.KEYS, keys) })
         }
     }
-    editing?.let { current ->
-        val lines = current.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
-        val valid = lines.size <= 24 && lines.all { line -> line.length <= MAX_PANE_DRAFT_LENGTH && line.none { it.isISOControl() } }
-        AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit macros") },
+    editing?.let { kind ->
+        val lines = editedText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+        val error = when {
+            lines.size > 24 -> "Use up to 24 macros."
+            kind == MacroEditor.KEYS -> lines.firstNotNullOfOrNull {
+                runCatching { PaneKeyMacro.parse(it) }.exceptionOrNull()?.message
+            }
+            lines.any { it.length > MAX_PANE_DRAFT_LENGTH || it.any(Char::isISOControl) } ->
+                "Use single-line drafts without control characters."
+            else -> null
+        }
+        AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit ${kind.title.lowercase()}") },
             text = {
-                OutlinedTextField(value = current, onValueChange = { editing = it.take(12_000) },
-                    modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 7, isError = !valid,
-                    label = { Text("One draft shortcut per line") },
-                    supportingText = { Text(if (valid) "For example, /model. Macros fill the draft without sending it."
-                        else "Use up to 24 single-line shortcuts without control characters.") },
+                OutlinedTextField(value = editedText, onValueChange = { editedText = it.take(12_000) },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 7, isError = error != null,
+                    label = { Text(kind.label) }, supportingText = { Text(error ?: kind.help) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
             }, confirmButton = {
-                TextButton(enabled = valid, onClick = {
-                    macros = lines.joinToString("\n")
-                    prefs.edit().putString("entries", macros).apply()
+                TextButton(enabled = error == null, onClick = {
+                    val saved = lines.joinToString("\n")
+                    if (kind == MacroEditor.KEYS) {
+                        keys = saved
+                        prefs.edit().putString("key-entries", saved).apply()
+                    } else {
+                        drafts = saved
+                        prefs.edit().putString("entries", saved).apply()
+                    }
                     editing = null
                 }) { Text("Save") }
             }, dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } })

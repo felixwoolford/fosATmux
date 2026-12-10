@@ -111,9 +111,7 @@ class SshTmuxIntegrationTest {
                     await { tmux.capture(probe).contains("key probe ready") }
                     val styled = parseTerminalSnapshot(tmux.capture(probe, styled = true)).first { it.text.startsWith("key probe ready") }
                     assertTrue(styled.runs.any { it.style.bold && it.style.foreground == 0x2984D2 && it.style.background == 0x1E3246 })
-                    tmux.send(probe, "Escape", appendEnter = false)
-                    tmux.press(probe, PaneKey.ESCAPE)
-                    tmux.press(probe, PaneKey.ENTER)
+                    tmux.runKeyMacro(probe, PaneKeyMacro.parse(":Escape send esc enter"))
                     await { tmux.capture(probe).lineSequence().any { it.trim() == "45 73 63 61 70 65 1b 0d" } }
 
                     localTmux(directory, "new-session", "-d", "-s", "paste probe",

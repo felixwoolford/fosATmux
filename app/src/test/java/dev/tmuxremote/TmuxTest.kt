@@ -277,6 +277,29 @@ class TmuxTest {
         })
     }
 
+    @Test fun keyMacroDispatchesOneGuardedOrderedSequence() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { command ->
+            commands += command
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        tmux.runKeyMacro(pane, PaneKeyMacro.parse(":esc i send enter ctrl+enter"))
+        val command = commands.single()
+        val target = "'\\''\$0:@2.%1'\\''"
+        assertTrue(command.contains("'if-shell' '-F' '-t' '\$0:@2.%1' '#{==:#{pid}:#{start_time},100:200}'"))
+        assertTrue(command.contains("send-keys -t $target Escape ; send-keys -t $target -l -- '\\''i'\\'' ; " +
+            "send-keys -t $target Enter ; send-keys -t $target C-Enter"))
+    }
+
+    @Test fun staleKeyMacroDoesNotRetryAgainstAnotherPane() {
+        var calls = 0
+        val tmux = Tmux { calls++; CommandResult(0, "__TMUX_ANDROID_TARGET_GONE__\n", "") }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        assertThrows(PaneGone::class.java) { tmux.runKeyMacro(pane, PaneKeyMacro.parse(":i send")) }
+        assertEquals(1, calls)
+    }
+
     @Test fun distinguishesLiteralTypingFromStandaloneKeysAndCombinedSend() {
         val commands = mutableListOf<String>()
         val tmux = Tmux { command ->

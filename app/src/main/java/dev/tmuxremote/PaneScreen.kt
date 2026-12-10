@@ -269,6 +269,8 @@ internal fun PaneScreen(
                                     PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
                                         onSend = ::typeReply, onKey = { input, modifier ->
                                             scope.launch { remote.press(revision, ref, input, modifier) }
+                                        }, onMacro = { macro ->
+                                            scope.launch { remote.runKeyMacro(revision, ref, macro) }
                                         })
                                 }
                             }

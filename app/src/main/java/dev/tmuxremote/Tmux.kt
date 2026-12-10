@@ -136,8 +136,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
             pasteDraft(pane, draft)
             return
         }
-        // Literal text, not a tmux key name, tmux command, or remote shell argument.
-        val type = "send-keys -t ${quote(pane.target)} -l -- ${quote(draft)}"
+        val type = literalKeyCommand(pane, draft)
         guarded(pane, if (appendEnter) "$type ; ${keyCommand(pane, PaneKey.ENTER)}" else type)
     }
 
@@ -164,6 +163,16 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
 
     fun press(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) {
         guarded(pane, keyCommand(pane, key, modifier))
+    }
+
+    fun runKeyMacro(pane: PaneRef, macro: PaneKeyMacro) {
+        val operation = macro.steps.joinToString(" ; ") { step ->
+            when (step) {
+                is MacroStep.Type -> literalKeyCommand(pane, step.text)
+                is MacroStep.Key -> keyCommand(pane, step.key, step.modifier)
+            }
+        }
+        guarded(pane, operation)
     }
 
     fun runWindowCommand(pane: PaneRef, input: String): String {
@@ -299,6 +308,10 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         }
         return name
     }
+
+    // Literal text, not a tmux key name or a command.
+    private fun literalKeyCommand(pane: PaneRef, text: String) =
+        "send-keys -t ${quote(pane.target)} -l -- ${quote(text)}"
 
     private fun keyCommand(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) =
         "send-keys -t ${quote(pane.target)} ${modifier?.prefix.orEmpty()}${key.tmuxName}"
