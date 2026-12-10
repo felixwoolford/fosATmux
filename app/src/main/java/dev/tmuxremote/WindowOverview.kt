@@ -243,7 +243,6 @@ private fun PaneMapTile(pane: Pane, showGrip: Boolean, highlighted: Boolean, mod
     }
 }
 
-private val Pane.displayId: String get() = "ID: ${ref.pane.removePrefix("%")}"
 private fun tileAt(tiles: List<PaneTile>, point: Offset, viewport: IntSize): PaneTile? =
     // Hit-test the top tile while animations overlap, not the destination slot.
     tiles.lastOrNull { it.bounds.value.inPixels(viewport).contains(point) }

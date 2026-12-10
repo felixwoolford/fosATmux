@@ -77,7 +77,7 @@ private enum class PickerKind(val title: String, val confirm: String) {
 }
 
 private data class NameDraft(val action: NameAction, val text: String)
-private data class CloseRequest(val pane: Pane, val kind: CloseTarget, val lastPane: Boolean)
+private data class CloseRequest(val pane: Pane, val kind: CloseTarget)
 private data class PickerRequest(val source: PaneRef, val kind: PickerKind)
 private data class PickerOption(val label: String, val command: WindowCommand, val detail: String? = null)
 private data class Shortcut(val label: String, val enabled: Boolean = true, val onClick: () -> Unit)
@@ -147,7 +147,7 @@ internal fun WindowCommandDrawer(
         if (canRun) {
             keyboard?.hide()
             focus.clearFocus()
-            closeRequest = CloseRequest(target, kind, panes.size == 1)
+            closeRequest = CloseRequest(target, kind)
         }
     }
 
@@ -286,23 +286,35 @@ internal fun WindowCommandDrawer(
         }
     }
     closeRequest?.let { request ->
-        val pane = request.pane
-        val canConfirm = online && !locked && panes.any { it.ref == pane.ref }
-        val window = "${pane.sessionName} / ${pane.windowIndex} · ${pane.windowName}"
-        val detail = when (request.kind) {
-            CloseTarget.PANE -> "${pane.title} in $window. Its running program may stop." +
-                if (request.lastPane) " This is the last pane in the window; closing it also closes the window." else ""
-            CloseTarget.WINDOW -> "$window. This closes all its panes and removes the window from any linked sessions."
-            CloseTarget.SESSION -> "${pane.sessionName}. This closes the session and its unshared windows."
+        val current = panes.firstOrNull { it.ref == request.pane.ref }
+        val canConfirm = online && !locked && current != null
+        val pane = current ?: request.pane
+        val heading = when (request.kind) {
+            CloseTarget.PANE -> "${pane.title} · ${pane.displayId}"
+            CloseTarget.WINDOW -> "${pane.sessionName} / ${pane.windowIndex} · ${pane.windowName}"
+            CloseTarget.SESSION -> pane.sessionName
+        }
+        val detail = if (current == null) "This target is no longer available." else when (request.kind) {
+            CloseTarget.PANE -> if (panes.size == 1) {
+                "This is the last pane in its window. Closing it also closes the window. Its running program may stop."
+            } else "Only this pane will close. Its running program may stop."
+            CloseTarget.WINDOW -> "This closes all panes in the window and removes it from any linked sessions."
+            CloseTarget.SESSION -> "This closes the session and its unshared windows."
         }
         AlertDialog(
             onDismissRequest = { closeRequest = null },
             title = { Text("Close ${request.kind.label}?") },
-            text = { Text(detail) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(heading, style = MaterialTheme.typography.titleSmall)
+                    if (request.kind == CloseTarget.PANE) Text("Session: ${pane.sessionName}")
+                    Text(detail)
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     closeRequest = null
-                    submit(WindowCommand.Close(request.kind), pane.ref)
+                    submit(WindowCommand.Close(request.kind), request.pane.ref)
                 }, enabled = canConfirm, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                     Text("Close ${request.kind.label}")
                 }

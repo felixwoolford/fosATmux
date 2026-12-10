@@ -42,6 +42,7 @@ internal data class Pane(
     val activeInWindow: Boolean = false,
 ) {
     val title: String get() = "Pane $paneIndex · $program"
+    val displayId: String get() = "ID: ${ref.pane.removePrefix("%")}"
 }
 
 internal class PaneGone : IOException("The selected pane no longer exists.")
