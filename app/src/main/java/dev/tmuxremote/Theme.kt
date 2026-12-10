@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 internal val tmuxGreen = Color(0xFF18B218)
+internal val onTmuxGreen = Color(0xFF0D200D)
 
 private val darkColors = darkColorScheme(
     primary = Color(0xFFB6D2FF),

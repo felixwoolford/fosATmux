@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -75,10 +76,11 @@ internal fun PaneKeyStrip(
         }
         OutlinedButton(onClick = { press(PaneKey.ENTER) }, enabled = canAct,
             modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Enter", maxLines = 1) }
-        Button(onClick = onSend, enabled = canAct && hasDraft, modifier = Modifier.weight(1f),
-            contentPadding = keyPadding) { Text("Send", maxLines = 1) }
         OutlinedButton(onClick = { press(PaneKey.ESCAPE) }, enabled = canAct,
             modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Esc", maxLines = 1) }
+        Button(onClick = onSend, enabled = canAct && hasDraft, modifier = Modifier.weight(1f),
+            colors = ButtonDefaults.buttonColors(containerColor = tmuxGreen, contentColor = onTmuxGreen),
+            contentPadding = keyPadding) { Text("Send", maxLines = 1) }
     }
 }
 

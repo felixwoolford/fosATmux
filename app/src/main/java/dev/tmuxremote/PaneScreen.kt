@@ -90,7 +90,6 @@ internal const val MAX_TEXT_SIZE = 22
 private const val DEFAULT_DRAFT_TEXT_SIZE = 8
 private val terminalForeground = Color(0xFFE4E8EE)
 private val terminalBackground = Color(0xFF151A21)
-private val paneBarForeground = Color(0xFF0D200D)
 private val waitingForOutput = listOf(TerminalLine("Waiting for pane output…"))
 
 @Composable
@@ -164,9 +163,9 @@ internal fun PaneScreen(
         Row(Modifier.fillMaxWidth().height(32.dp).background(tmuxGreen).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp),
-                maxLines = 1, softWrap = false, color = paneBarForeground, style = MaterialTheme.typography.titleSmall)
+                maxLines = 1, softWrap = false, color = onTmuxGreen, style = MaterialTheme.typography.titleSmall)
             Box {
-                IconButton(onClick = { optionsOpen = true }, colors = IconButtonDefaults.iconButtonColors(contentColor = paneBarForeground),
+                IconButton(onClick = { optionsOpen = true }, colors = IconButtonDefaults.iconButtonColors(contentColor = onTmuxGreen),
                     modifier = Modifier.semantics { contentDescription = "Pane options" }) {
                     Text("⋮", Modifier.clearAndSetSemantics {}, fontSize = 22.sp)
                 }
