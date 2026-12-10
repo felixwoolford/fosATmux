@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -74,6 +75,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.LayoutDirection
@@ -232,7 +234,8 @@ internal fun PaneScreen(
                         .padding(horizontal = 8.dp)) {
                         ComposerGrip(Modifier.align(Alignment.CenterHorizontally), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
                         OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth(),
-                            singleLine = true, label = { Text("Reply to pane") })
+                            singleLine = true, label = { Text("Reply to pane") },
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
                         Row(Modifier.padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             val canSend = canAct && !filesOpen
                             Button(onClick = { sendInput(true) }, enabled = canSend && reply.isNotBlank()) { Text("Send + Enter") }
