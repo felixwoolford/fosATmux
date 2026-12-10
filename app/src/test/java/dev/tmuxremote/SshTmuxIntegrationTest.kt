@@ -116,6 +116,27 @@ class SshTmuxIntegrationTest {
                     tmux.press(probe, PaneKey.ENTER)
                     await { tmux.capture(probe).lineSequence().any { it.trim() == "45 73 63 61 70 65 1b 0d" } }
 
+                    localTmux(directory, "new-session", "-d", "-s", "paste probe",
+                        "stty raw -echo; printf '\\033[?2004hpaste probe ready\\r\\n'; od -An -tx1 -v -N 23; sleep 30")
+                    val pasteProbe = tmux.listPanes().single { it.sessionName == "paste probe" }.ref
+                    await { tmux.capture(pasteProbe).contains("paste probe ready") }
+                    val pasteMode = tmux.runWindowCommand(pasteProbe, "display-message -p '#{bracket_paste_flag}'")
+                    if (pasteMode.isEmpty()) {
+                        // An older tmux can't verify the mode; refuse rather than deliver raw newlines.
+                        assertThrows(TmuxError::class.java) {
+                            tmux.send(pasteProbe, "one\n\t'two'\n", appendEnter = false)
+                        }
+                    } else {
+                        assertEquals("1", pasteMode)
+                        tmux.send(pasteProbe, "one\n\t'two'\n", appendEnter = false)
+                        await {
+                            val output = tmux.capture(pasteProbe)
+                            output.contains("1b 5b 32 30 30 7e 6f 6e 65 0a 09 27 74 77 6f 27") &&
+                                output.contains("0a 1b 5b 32 30 31 7e")
+                        }
+                    }
+                    tmux.manageWindow(pasteProbe, WindowCommand.Close(CloseTarget.SESSION))
+
                     tmux.newWindow(probe)
                     val created = tmux.listPanes().single { it.ref.session == probe.session && it.ref.window != probe.window }
                     assertEquals("key probe", created.sessionName)

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
+internal val PANE_KEY_STRIP_HEIGHT = 52.dp
 private val keyPadding = PaddingValues(horizontal = 2.dp)
 
 @Composable
@@ -45,7 +47,8 @@ internal fun PaneKeyStrip(
         onKey(key, next)
     }
 
-    Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().height(PANE_KEY_STRIP_HEIGHT).padding(bottom = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         DraftMacros(Modifier.weight(1f), hasDraft, onDraft)
         Box(Modifier.weight(1f)) {
             val selected = armed
@@ -104,7 +107,7 @@ private fun DraftMacros(modifier: Modifier, hasDraft: Boolean, onDraft: (String)
     }
     editing?.let { current ->
         val lines = current.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
-        val valid = lines.size <= 24 && lines.all { line -> line.length <= 4000 && line.none { it.isISOControl() } }
+        val valid = lines.size <= 24 && lines.all { line -> line.length <= MAX_PANE_DRAFT_LENGTH && line.none { it.isISOControl() } }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit macros") },
             text = {
                 OutlinedTextField(value = current, onValueChange = { editing = it.take(12_000) },

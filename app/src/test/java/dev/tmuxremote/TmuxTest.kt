@@ -238,6 +238,28 @@ class TmuxTest {
         assertThrows(IllegalArgumentException::class.java) { tmux.send(pane, "text\u001b", appendEnter = false) }
     }
 
+    @Test fun multilineDraftIsExactStdinAndRequiresBracketedPasteAtDispatch() {
+        val tmux = Tmux { command ->
+            assertTrue(command.startsWith("printf '%s' ' one '\\''quote'\\''\n\tπ\n' | LC_ALL=C tmux -u "))
+            val buffer = Regex("load-buffer -b (tmux-remote-[a-f0-9-]+) -").find(command)!!.groupValues[1]
+            assertTrue(command.indexOf("load-buffer") < command.indexOf("bracket_paste_flag"))
+            assertTrue(command.contains("#{==:#{pane_in_mode},0}") && command.contains("#{==:#{pane_input_off},0}"))
+            assertTrue(command.contains("paste-buffer -p -r -d -b $buffer"))
+            assertTrue(command.contains("delete-buffer -b $buffer"))
+            assertTrue(command.contains("'if-shell' '-F' '-t' '\$0:@2.%1'") && !command.contains("send-keys"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        tmux.send(pane, " one 'quote'\r\n\tπ\r", appendEnter = false)
+    }
+
+    @Test fun refusedMultilinePasteReportsFailureInsteadOfSendingRawNewlines() {
+        val tmux = Tmux { CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_PASTE_REFUSED__\n", "") }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val error = assertThrows(TmuxError::class.java) { tmux.send(pane, "first\nsecond", appendEnter = false) }
+        assertTrue(error.message.orEmpty().contains("Nothing was sent"))
+    }
+
     @Test fun modifiersAreSentAsPartOfOneTargetedKey() {
         val commands = mutableListOf<String>()
         val tmux = Tmux { command ->

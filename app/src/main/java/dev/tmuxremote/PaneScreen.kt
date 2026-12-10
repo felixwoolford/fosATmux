@@ -76,6 +76,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
@@ -217,44 +218,58 @@ internal fun PaneScreen(
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             // Leave some room for output in short windows rather than reserving a full keyboard height.
             val dockHeight = if (filesOpen) 0.dp else (maxHeight - 220.dp).coerceIn(0.dp, 248.dp)
+            val composerSurface = MaterialTheme.colorScheme.surfaceContainerLow
             Column(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (filesOpen) {
-                        PaneFiles(Modifier.fillMaxSize(), remote.online) { remote.readDirectory(revision, ref, it) }
-                    } else {
-                        PaneOutput(Modifier.fillMaxSize(), outputState, remote.preview, wrap, textSize, colors, showGrip = !composing)
+                // Measure the keyboard dock first so growing the draft cannot push it or the keys off screen.
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    val outputReserve = if (filesOpen) minOf(200.dp, maxHeight / 2) else {
+                        with(LocalDensity.current) { (3 * (textSize + 4)).sp.toDp() } + 8.dp
                     }
-                    if (!composing) {
-                        ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
+                    val draftHeight = (maxHeight - 36.dp - PANE_KEY_STRIP_HEIGHT - outputReserve).coerceAtLeast(56.dp)
+                    Column(Modifier.fillMaxSize()) {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            if (filesOpen) {
+                                PaneFiles(Modifier.fillMaxSize(), remote.online) { remote.readDirectory(revision, ref, it) }
+                            } else {
+                                PaneOutput(Modifier.fillMaxSize(), outputState, remote.preview, wrap, textSize, colors, showGrip = !composing)
+                            }
+                            if (!composing) {
+                                ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
+                            }
+                        }
+                        if (composing) {
+                            Column(Modifier.fillMaxWidth().background(composerSurface).padding(horizontal = 8.dp)) {
+                                Box(Modifier.fillMaxWidth().height(36.dp)) {
+                                    ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
+                                    TextButton(onClick = {
+                                        keyboard?.hide()
+                                        focus.clearFocus()
+                                        if (!filesOpen) outputState.saveScroll()
+                                        filesOpen = !filesOpen
+                                    }, modifier = Modifier.align(Alignment.CenterEnd).height(36.dp), enabled = filesOpen || canAct,
+                                        contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                        Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
+                                    }
+                                }
+                                OutlinedTextField(reply, { reply = normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH) },
+                                    Modifier.fillMaxWidth().heightIn(max = draftHeight), minLines = 1,
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
+                                        fontSize = 8.sp, lineHeight = 12.sp), label = { Text("Reply to pane") },
+                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
+                                        autoCorrectEnabled = false, imeAction = ImeAction.None))
+                                key(filesOpen) {
+                                    PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
+                                        onSend = ::typeReply, onKey = { input, modifier ->
+                                            scope.launch { remote.press(revision, ref, input, modifier) }
+                                        })
+                                }
+                            }
+                        }
                     }
                 }
                 if (composing) {
-                    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(horizontal = 8.dp)) {
-                        Box(Modifier.fillMaxWidth().height(36.dp)) {
-                            ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
-                            TextButton(onClick = {
-                                keyboard?.hide()
-                                focus.clearFocus()
-                                if (!filesOpen) outputState.saveScroll()
-                                filesOpen = !filesOpen
-                            }, modifier = Modifier.align(Alignment.CenterEnd).height(36.dp), enabled = filesOpen || canAct,
-                                contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
-                            }
-                        }
-                        OutlinedTextField(reply, { reply = it.take(4000) }, Modifier.fillMaxWidth(),
-                            singleLine = true, label = { Text("Reply to pane") },
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
-                        key(filesOpen) {
-                            PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
-                                onSend = ::typeReply, onKey = { input, modifier ->
-                                    scope.launch { remote.press(revision, ref, input, modifier) }
-                                })
-                        }
-                        // Files uses the spare space while the keyboard is hidden; the IME still fits below the controls.
-                        Spacer(Modifier.fillMaxWidth().heightIn(min = dockHeight).windowInsetsBottomHeight(WindowInsets.ime))
-                    }
+                    Spacer(Modifier.fillMaxWidth().heightIn(min = dockHeight).windowInsetsBottomHeight(WindowInsets.ime)
+                        .background(composerSurface))
                 }
             }
         }

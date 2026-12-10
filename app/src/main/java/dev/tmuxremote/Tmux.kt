@@ -1,6 +1,11 @@
 package dev.tmuxremote
 
 import java.io.IOException
+import java.util.UUID
+
+internal const val MAX_PANE_DRAFT_LENGTH = 4000
+
+internal fun normalizePaneDraft(text: String): String = text.replace("\r\n", "\n").replace('\r', '\n')
 
 internal data class PaneRef(val server: String, val session: String, val window: String, val pane: String) {
     init {
@@ -121,12 +126,40 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
     }
 
     fun send(pane: PaneRef, text: String, appendEnter: Boolean = true) {
-        require(text.isNotBlank() && text.length <= 4000 && text.none { it.isISOControl() }) {
-            "Enter one line of text (up to 4000 characters)."
+        val draft = normalizePaneDraft(text)
+        require(draft.isNotBlank() && draft.length <= MAX_PANE_DRAFT_LENGTH &&
+            draft.none { it.isISOControl() && it != '\n' && it != '\t' }) {
+            "Enter text without control keys (up to $MAX_PANE_DRAFT_LENGTH characters)."
+        }
+        if (draft.any { it == '\n' || it == '\t' }) {
+            require(!appendEnter) { "Paste the draft without a submit key first." }
+            pasteDraft(pane, draft)
+            return
         }
         // Literal text, not a tmux key name, tmux command, or remote shell argument.
-        val type = "send-keys -t ${quote(pane.target)} -l -- ${quote(text)}"
+        val type = "send-keys -t ${quote(pane.target)} -l -- ${quote(draft)}"
         guarded(pane, if (appendEnter) "$type ; ${keyCommand(pane, PaneKey.ENTER)}" else type)
+    }
+
+    private fun pasteDraft(pane: PaneRef, draft: String) {
+        val buffer = "tmux-remote-${UUID.randomUUID()}"
+        val target = quote(pane.target)
+        // Check after loading, in the server queue immediately before the paste. Never fall back
+        // to raw newlines: a shell could take them as Enter instead of inserting a draft.
+        val readyToPaste = "#{&&:#{==:#{bracket_paste_flag},1},#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_input_off},0}}}"
+        val paste = quote("paste-buffer -p -r -d -b $buffer -t $target")
+        val refuse = quote("delete-buffer -b $buffer ; display-message -p $pasteRefused")
+        val output = try {
+            guarded(pane, "load-buffer -b $buffer - ; if-shell -F -t $target ${quote(readyToPaste)} $paste $refuse",
+                input = draft, appendInputNewline = false)
+        } catch (e: IOException) {
+            // Best effort for errors such as the pane disappearing after load-buffer. Never retry the paste.
+            if (e !is SshDisconnected) runCatching { exec("delete-buffer", "-b", buffer) }
+            throw e
+        }
+        if (output.lineSequence().any { it == pasteRefused }) {
+            throw TmuxError("This pane isn't accepting bracketed paste. Nothing was sent; your draft is still here.")
+        }
     }
 
     fun press(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) {
@@ -270,11 +303,11 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
     private fun keyCommand(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) =
         "send-keys -t ${quote(pane.target)} ${modifier?.prefix.orEmpty()}${key.tmuxName}"
 
-    private fun guarded(pane: PaneRef, operation: String, input: String? = null): String {
+    private fun guarded(pane: PaneRef, operation: String, input: String? = null, appendInputNewline: Boolean = true): String {
         // Check inside the same tmux command queue. Pane IDs are reused after a server restart.
         val result = exec("if-shell", "-F", "-t", pane.target,
             "#{==:#{pid}:#{start_time},${pane.server}}",
-            "display-message -p $ready ; $operation", "display-message -p $stale", input = input)
+            "display-message -p $ready ; $operation", "display-message -p $stale", input = input, appendInputNewline = appendInputNewline)
         if (result.stdout.startsWith("$stale\n") || result.stderr.startsWith("can't find pane:") ||
             result.stderr.startsWith("can't find session:") || result.stderr.startsWith("can't find window:")) {
             throw PaneGone()
@@ -290,9 +323,10 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
     }
 
     // Keep diagnostics predictable, while -u preserves UTF-8 and the listing's tab delimiters.
-    private fun exec(vararg args: String, input: String? = null): CommandResult {
-        // When supplying stdin, quote for the shell exactly once. Only tmux interprets the contents.
-        val stdin = if (input == null) "" else "printf '%s\\n' ${quote(input)} | "
+    private fun exec(vararg args: String, input: String? = null, appendInputNewline: Boolean = true): CommandResult {
+        // Quote stdin for the shell exactly once. Preserve raw bytes for paste and terminate source-file lines.
+        val format = if (appendInputNewline) "%s\\n" else "%s"
+        val stdin = if (input == null) "" else "printf '$format' ${quote(input)} | "
         return execute(stdin + "LC_ALL=C tmux -u " + args.joinToString(" ", transform = ::quote))
     }
 
@@ -317,6 +351,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
     companion object {
         private const val ready = "__TMUX_ANDROID_TARGET_OK__"
         private const val stale = "__TMUX_ANDROID_TARGET_GONE__"
+        private const val pasteRefused = "__TMUX_ANDROID_PASTE_REFUSED__"
         private val listFormat = listOf(
             "#{pid}:#{start_time}", "#{session_id}", "#{session_name}",
             "#{window_id}", "#{window_index}", "#{window_name}", "#{pane_id}",
