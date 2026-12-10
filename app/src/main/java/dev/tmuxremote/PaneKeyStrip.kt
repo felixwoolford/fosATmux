@@ -144,10 +144,12 @@ private fun PaneMacros(
         }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text("Edit ${kind.title.lowercase()}") },
             text = {
-                OutlinedTextField(value = editedText, onValueChange = { editedText = it.take(12_000) },
-                    modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 7, isError = error != null,
-                    label = { Text(kind.label) }, supportingText = { Text(error ?: kind.help) },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
+                VerbatimTextInput {
+                    OutlinedTextField(value = editedText, onValueChange = { editedText = it.take(12_000) },
+                        modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 7, isError = error != null,
+                        label = { Text(kind.label) }, supportingText = { Text(error ?: kind.help) },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
+                }
             }, confirmButton = {
                 TextButton(enabled = error == null, onClick = {
                     val saved = lines.joinToString("\n")

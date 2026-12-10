@@ -258,13 +258,15 @@ internal fun PaneScreen(
                                         Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
                                     }
                                 }
-                                OutlinedTextField(reply, { reply = normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH) },
-                                    Modifier.fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
-                                        onResize = { draftTextSize = it }, onFinish = { preferences.edit().putInt("draft-font-size", it).apply() }),
-                                    minLines = 1, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
-                                        fontSize = draftTextSize.sp, lineHeight = (draftTextSize + 4).sp), label = { Text("Reply to pane") },
-                                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
-                                        autoCorrectEnabled = false, imeAction = ImeAction.None))
+                                VerbatimTextInput {
+                                    OutlinedTextField(reply, { reply = normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH) },
+                                        Modifier.fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
+                                            onResize = { draftTextSize = it }, onFinish = { preferences.edit().putInt("draft-font-size", it).apply() }),
+                                        minLines = 1, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
+                                            fontSize = draftTextSize.sp, lineHeight = (draftTextSize + 4).sp), label = { Text("Reply to pane") },
+                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
+                                            autoCorrectEnabled = false, imeAction = ImeAction.None))
+                                }
                                 key(filesOpen) {
                                     PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
                                         onSend = ::typeReply, onKey = { input, modifier ->
