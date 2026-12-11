@@ -59,7 +59,11 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -113,7 +117,7 @@ internal fun PaneScreen(
     var filesOpen by remember { mutableStateOf(false) }
     var direct by remember { mutableStateOf(false) }
     var reply by rememberSaveable { mutableStateOf("") }
-    val outputState = rememberPaneOutputState(remote.preview)
+    val outputState = rememberPaneOutputState()
     LaunchedEffect(filesOpen) {
         if (!filesOpen) outputState.restoreScroll()
     }
@@ -268,7 +272,9 @@ internal fun PaneScreen(
                                 }
                                 if (direct) {
                                     DirectPaneInput(remote.online && pane != null && remote.preview != null, remote.directConnection) { connection, steps ->
-                                        remote.sendDirect(revision, ref, connection, steps)
+                                        remote.sendDirect(revision, ref, connection, steps).also { sent ->
+                                            if (sent) outputState.followLatest()
+                                        }
                                     }
                                 } else {
                                     VerbatimTextInput {
@@ -362,7 +368,17 @@ private class PaneOutputState(val horizontal: ScrollState) {
         private set
 
     fun saveScroll() {
-        savedScroll = vertical.firstVisibleItemIndex to vertical.firstVisibleItemScrollOffset
+        savedScroll = if (heldOutput == null) 0 to 0 else vertical.firstVisibleItemIndex to vertical.firstVisibleItemScrollOffset
+    }
+
+    fun followLatest() {
+        if (heldOutput == null && !vertical.canScrollBackward) return
+        heldOutput = null
+        vertical.requestScrollToItem(0)
+    }
+
+    fun onUserScroll(output: List<TerminalLine>?) {
+        if (savedScroll == null && heldOutput == null && vertical.canScrollBackward) heldOutput = output
     }
 
     suspend fun restoreScroll() {
@@ -375,19 +391,20 @@ private class PaneOutputState(val horizontal: ScrollState) {
 }
 
 @Composable
-private fun rememberPaneOutputState(output: List<TerminalLine>?): PaneOutputState {
+private fun rememberPaneOutputState(): PaneOutputState {
     // Keep paused output and scroll while Files is open, but don't restore a stale snapshot after restart.
     val horizontal = rememberScrollState()
     val state = remember(horizontal) { PaneOutputState(horizontal) }
     val vertical = state.vertical
-    val latest by rememberUpdatedState(output)
-    LaunchedEffect(vertical) {
+    LaunchedEffect(state) {
         snapshotFlow {
-            if (state.savedScroll == null) vertical.firstVisibleItemIndex == 0 && vertical.firstVisibleItemScrollOffset == 0
-            else null
-        }.collect { atLatest ->
-            if (atLatest == true) state.heldOutput = null
-            else if (atLatest == false && state.heldOutput == null) state.heldOutput = latest
+            if (state.savedScroll == null) vertical.canScrollBackward to vertical.isScrollInProgress else null
+        }.collect { position ->
+            if (position == null) return@collect
+            val (awayFromLatest, scrolling) = position
+            if (!awayFromLatest) state.heldOutput = null
+            // IME/inset changes and wrapped-line remeasurement can shift the list without a scroll gesture.
+            else if (!scrolling && state.heldOutput == null) state.followLatest()
         }
     }
     return state
@@ -399,7 +416,15 @@ private fun PaneOutput(
     colors: Boolean, showGrip: Boolean,
 ) {
     val vertical = state.vertical
-    val scope = rememberCoroutineScope()
+    val latestOutput = rememberUpdatedState(output)
+    val userScroll = remember(state) {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) state.onUserScroll(latestOutput.value)
+                return Offset.Zero
+            }
+        }
+    }
     val display = state.heldOutput ?: output ?: waitingForOutput
     val lines = remember(display, colors) { display.asReversed().map { line -> line.annotated(colors) } }
     val style = terminalTextStyle(textSize, colors)
@@ -423,7 +448,7 @@ private fun PaneOutput(
         CompositionLocalProvider(LocalLayoutDirection provides direction) {
             Box(viewport) {
                 SelectionContainer(Modifier.width(columnWidth).fillMaxHeight()) {
-                    LazyColumn(Modifier.fillMaxSize(), state = vertical, reverseLayout = true,
+                    LazyColumn(Modifier.fillMaxSize().nestedScroll(userScroll), state = vertical, reverseLayout = true,
                         verticalArrangement = Arrangement.Bottom, contentPadding = padding) {
                         items(lines) { line ->
                             Text(line, style = style, softWrap = wrap,
@@ -434,12 +459,9 @@ private fun PaneOutput(
             }
         }
         if (state.heldOutput != null) {
-            Button(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), onClick = {
-                scope.launch {
-                    vertical.scrollToItem(0)
-                    state.heldOutput = null
-                }
-            }) { Text("Jump to latest") }
+            Button(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), onClick = state::followLatest) {
+                Text("Jump to latest")
+            }
         }
     }
 }
