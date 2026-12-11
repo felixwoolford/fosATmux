@@ -86,27 +86,46 @@ class TmuxTest {
     }
 
     @Test fun paneClickMapsLiveRowsToOneBasedSgrCoordinates() {
-        val click = PaneClick.onLiveRow(column = 10, fromBottom = 20, width = 100, height = 24)
-        assertEquals(PaneClick(10, 3, 100, 24), click)
-        assertEquals("1b 5b 3c 30 3b 31 31 3b 34 4d 1b 5b 3c 30 3b 31 31 3b 34 6d", click!!.hexKeys())
-        assertEquals(PaneClick(0, 23, 100, 24), PaneClick.onLiveRow(0, 0, 100, 24))
-        assertEquals(null, PaneClick.onLiveRow(10, 24, 100, 24))
-        assertEquals(null, PaneClick.onLiveRow(100, 0, 100, 24))
+        val click = PaneMouseCell.onLiveRow(column = 10, fromBottom = 20, width = 100, height = 24)
+        assertEquals(PaneMouseCell(10, 3, 100, 24), click)
+        assertEquals("1b 5b 3c 30 3b 31 31 3b 34 4d 1b 5b 3c 30 3b 31 31 3b 34 6d", click!!.clickKeys())
+        assertEquals(PaneMouseCell(0, 23, 100, 24), PaneMouseCell.onLiveRow(0, 0, 100, 24))
+        assertEquals(null, PaneMouseCell.onLiveRow(10, 24, 100, 24))
+        assertEquals(null, PaneMouseCell.onLiveRow(100, 0, 100, 24))
     }
 
     @Test fun clickGuardsMouseModeAndPaneSizeAtTheTargetAndIsNeverRetried() {
         val pane = PaneRef("100:200", "\$0", "@2", "%1")
-        val click = PaneClick(10, 3, 100, 24)
+        val click = PaneMouseCell(10, 3, 100, 24)
         var commands = 0
         val tmux = Tmux { command ->
             commands++
             assertTrue(command.contains("'if-shell' '-F' '-t' '\$0:@2.%1'"))
             for (check in listOf("mouse_any_flag},1", "mouse_sgr_flag},1", "pane_in_mode},0", "pane_input_off},0",
                 "pane_dead},0", "pane_width},100", "pane_height},24")) assertTrue(command, command.contains(check))
-            assertTrue(command.contains("send-keys -H -t") && command.contains(click.hexKeys()))
-            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_CLICK_REFUSED__\n", "")
+            assertTrue(command.contains("send-keys -H -t") && command.contains(click.clickKeys()))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_MOUSE_REFUSED__\n", "")
         }
         assertThrows(TmuxError::class.java) { tmux.click(pane, click) }
+        assertEquals(1, commands)
+    }
+
+    @Test fun wheelBatchesSgrEventsInOneGuardedCommandWithoutReleaseBytes() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val cell = PaneMouseCell(10, 3, 100, 24)
+        val up = "1b 5b 3c 36 34 3b 31 31 3b 34 4d"
+        val down = "1b 5b 3c 36 35 3b 31 31 3b 34 4d"
+        assertEquals("$up $up", cell.wheelKeys(2))
+        assertEquals(down, cell.wheelKeys(-1))
+        assertThrows(IllegalArgumentException::class.java) { cell.wheelKeys(MAX_WHEEL_STEPS + 1) }
+        var commands = 0
+        Tmux { command ->
+            commands++
+            assertTrue(command.contains("'if-shell' '-F' '-t' '\$0:@2.%1'"))
+            assertTrue(command.contains("mouse_any_flag},1") && command.contains("mouse_sgr_flag},1"))
+            assertTrue(command.contains("__TMUX_ANDROID_MOUSE_REFUSED__") && command.contains("$up $up"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }.wheel(pane, cell, 2)
         assertEquals(1, commands)
     }
 
@@ -367,11 +386,12 @@ class TmuxTest {
             commands++
             assertTrue(command.contains("#{cursor_flag}\t#{cursor_x}\t#{cursor_y}"))
             assertTrue(command.contains("capture-pane -p -e -N -S -160"))
-            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_CURSOR__\t1\t6\t2\t80\t3\t0\nhistory\nedit\n\n\n", "")
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_CURSOR__\t1\t6\t2\t80\t3\t0\t1\t1\t0\nhistory\nedit\n\n\n", "")
         }
         val snapshot = tmux.captureFocused(PaneRef("100:200", "\$0", "@2", "%1"))
         assertEquals(listOf("history", "edit", "", ""), snapshot.rows.map { it.text })
         assertEquals(PaneCursor(6, 0), snapshot.cursor)
+        assertTrue(snapshot.sgrMouse)
         assertEquals(1, commands)
     }
 

@@ -13,20 +13,30 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.ResolvedTextDirection
 
-internal data class PaneClick(val column: Int, val row: Int, val width: Int, val height: Int) {
+internal data class PaneMouseCell(val column: Int, val row: Int, val width: Int, val height: Int) {
     init { require(column in 0 until width && row in 0 until height) }
 
     // tmux passes -H bytes literally. SGR mouse coordinates start at one.
-    fun hexKeys(): String = "\u001b[<0;${column + 1};${row + 1}M\u001b[<0;${column + 1};${row + 1}m"
-        .map { it.code.toString(16).padStart(2, '0') }.joinToString(" ")
+    fun clickKeys(): String = (event(0, 'M') + event(0, 'm')).hexKeys()
+
+    fun wheelKeys(steps: Int): String {
+        require(steps in -MAX_WHEEL_STEPS..MAX_WHEEL_STEPS && steps != 0)
+        // Wheel events have no release. Positive finger travel pulls older content into view.
+        return event(if (steps > 0) 64 else 65, 'M').repeat(kotlin.math.abs(steps)).hexKeys()
+    }
+
+    private fun event(button: Int, action: Char) = "\u001b[<$button;${column + 1};${row + 1}$action"
+    private fun String.hexKeys() = map { it.code.toString(16).padStart(2, '0') }.joinToString(" ")
 
     companion object {
-        fun onLiveRow(column: Int, fromBottom: Int, width: Int, height: Int): PaneClick? =
+        fun onLiveRow(column: Int, fromBottom: Int, width: Int, height: Int): PaneMouseCell? =
             if (column in 0 until width && fromBottom in 0 until height) {
-                PaneClick(column, height - 1 - fromBottom, width, height)
+                PaneMouseCell(column, height - 1 - fromBottom, width, height)
             } else null
     }
 }
+
+internal const val MAX_WHEEL_STEPS = 12
 
 // Observe taps rather than claiming the gesture: scrolling, pinch-to-zoom and text selection keep priority.
 internal fun Modifier.observePaneTap(onTap: (Offset) -> Unit): Modifier = pointerInput(onTap) {

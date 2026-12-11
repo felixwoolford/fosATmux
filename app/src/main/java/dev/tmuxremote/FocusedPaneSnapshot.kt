@@ -1,7 +1,9 @@
 package dev.tmuxremote
 
 /** Rows in a focused capture, including the blank cells below the last line of text. */
-internal data class FocusedPaneSnapshot(val rows: List<TerminalLine>, val cursor: PaneCursor? = null) {
+internal data class FocusedPaneSnapshot(
+    val rows: List<TerminalLine>, val cursor: PaneCursor? = null, val sgrMouse: Boolean = false,
+) {
     init { require(rows.isNotEmpty()) }
 
     // Trim the initial view like a transcript. Keys, however, count from the real grid bottom:
@@ -22,7 +24,7 @@ internal data class PaneCursor(val column: Int, val fromBottom: Int) {
     companion object {
         fun parse(metadata: String, capturedRows: Int): PaneCursor? {
             val fields = metadata.split('\t')
-            if (fields.size != 6 || fields[0] != "1" || fields[5] != "0") return null
+            if (fields.size < 6 || fields[0] != "1" || fields[5] != "0") return null
             val x = fields[1].toIntOrNull() ?: return null
             val y = fields[2].toIntOrNull() ?: return null
             val width = fields[3].toIntOrNull() ?: return null

@@ -136,15 +136,20 @@ class SshTmuxIntegrationTest {
                     tmux.manageWindow(pasteProbe, WindowCommand.Close(CloseTarget.SESSION))
 
                     localTmux(directory, "new-session", "-d", "-s", "mouse probe", "-x", "80", "-y", "24",
-                        "stty raw -echo; printf '\\033[?1002h\\033[?1006hmouse probe ready\\r\\n'; od -An -tx1 -v -N 20; sleep 30")
+                        "stty raw -echo; printf '\\033[?1002h\\033[?1006hmouse probe ready\\r\\n'; od -An -tx1 -v -N 31; sleep 30")
                     val mouse = tmux.listPanes().single { it.sessionName == "mouse probe" }
-                    val cell = PaneClick(10, 3, mouse.geometry.width, mouse.geometry.height)
+                    val cell = PaneMouseCell(10, 3, mouse.geometry.width, mouse.geometry.height)
                     await { tmux.capture(mouse.ref).contains("mouse probe ready") }
                     assertThrows(TmuxError::class.java) { tmux.click(mouse.ref, cell.copy(width = cell.width + 1)) }
                     assertThrows(TmuxError::class.java) { tmux.click(probe, cell) }
+                    assertTrue(tmux.captureFocused(mouse.ref).sgrMouse)
                     tmux.click(mouse.ref, cell)
-                    await { tmux.capture(mouse.ref).lineSequence().any { it.trim() == "1b 5b 3c 30 3b 31 31 3b 34 4d 1b 5b 3c 30 3b 31" } &&
-                        tmux.capture(mouse.ref).lineSequence().any { it.trim() == "31 3b 34 6d" } }
+                    tmux.wheel(mouse.ref, cell, -1)
+                    await {
+                        val bytes = tmux.capture(mouse.ref).lineSequence().map { it.trim() }.toSet()
+                        "1b 5b 3c 30 3b 31 31 3b 34 4d 1b 5b 3c 30 3b 31" in bytes &&
+                            "31 3b 34 6d 1b 5b 3c 36 35 3b 31 31 3b 34 4d" in bytes
+                    }
                     tmux.manageWindow(mouse.ref, WindowCommand.Close(CloseTarget.SESSION))
 
                     tmux.newWindow(probe)

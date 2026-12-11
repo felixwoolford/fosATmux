@@ -348,9 +348,15 @@ internal class RemoteState(context: Context) {
             mutate(version, pane, null, echoInput = true, direct = connection) { it.sendInputSteps(pane, steps) }
         }
 
-    suspend fun clickPane(version: Int, pane: PaneRef, connection: DirectConnection, click: PaneClick) =
+    suspend fun clickPane(version: Int, pane: PaneRef, connection: DirectConnection, click: PaneMouseCell) =
         directActions.withLock {
             mutate(version, pane, null, echoInput = true, direct = connection) { it.click(pane, click) }
+        }
+
+    suspend fun scrollPane(version: Int, pane: PaneRef, connection: DirectConnection, cell: PaneMouseCell, steps: Int) =
+        directActions.withLock {
+            if (preview?.sgrMouse != true) return@withLock false
+            mutate(version, pane, null, echoInput = true, direct = connection) { it.wheel(pane, cell, steps) }
         }
 
     private suspend fun mutate(

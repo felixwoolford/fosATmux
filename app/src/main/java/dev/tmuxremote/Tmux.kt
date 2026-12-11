@@ -123,8 +123,9 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         val output = captureStyled(pane, "-S -160 -t $target", "display-message -p -t $target ${quote(cursorFormat)} ; ")
         val hasHeader = output.startsWith(cursorPrefix)
         val rows = parseTerminalSnapshot(if (hasHeader) output.substringAfter('\n', "") else output, preserveRows = true)
-        val cursor = if (hasHeader) PaneCursor.parse(output.substringBefore('\n').removePrefix(cursorPrefix), rows.size) else null
-        return FocusedPaneSnapshot(rows, cursor)
+        val metadata = if (hasHeader) output.substringBefore('\n').removePrefix(cursorPrefix) else ""
+        val sgrMouse = metadata.split('\t').drop(5) == listOf("0", "1", "1", "0")
+        return FocusedPaneSnapshot(rows, PaneCursor.parse(metadata, rows.size), sgrMouse)
     }
 
     private fun captureStyled(pane: PaneRef, bounds: String, prelude: String = ""): String = try {
@@ -184,19 +185,25 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         guarded(pane, keyCommand(pane, key, modifier))
     }
 
-    fun click(pane: PaneRef, click: PaneClick) {
+    fun click(pane: PaneRef, cell: PaneMouseCell) = mouseInput(pane, cell, cell.clickKeys(),
+        "Mouse click unavailable in this pane. Use the Direct arrow keys.")
+
+    fun wheel(pane: PaneRef, cell: PaneMouseCell, steps: Int) =
+        mouseInput(pane, cell, cell.wheelKeys(steps), "Remote scrolling is no longer available in this pane.")
+
+    private fun mouseInput(pane: PaneRef, cell: PaneMouseCell, keys: String, refusal: String) {
         val target = quote(pane.target)
         // A shell without mouse reporting would interpret these bytes as keyboard input.
-        // Check modes and grid size in tmux, immediately before sending the press and release.
+        // Recheck modes and grid size in tmux, immediately before sending any bytes.
         val checks = listOf(
             "mouse_any_flag" to 1, "mouse_sgr_flag" to 1, "pane_in_mode" to 0, "pane_input_off" to 0,
-            "pane_dead" to 0, "pane_width" to click.width, "pane_height" to click.height,
+            "pane_dead" to 0, "pane_width" to cell.width, "pane_height" to cell.height,
         ).map { (format, value) -> "#{==:#{$format},$value}" }
         val allowed = checks.reduce { first, next -> "#{&&:$first,$next}" }
-        val send = quote("send-keys -H -t $target ${click.hexKeys()}")
-        if (guarded(pane, "if-shell -F -t $target ${quote(allowed)} $send 'display-message -p $clickRefused'")
-                .lineSequence().any { it == clickRefused }) {
-            throw TmuxError("Mouse click unavailable in this pane. Use the Direct arrow keys.")
+        val send = quote("send-keys -H -t $target $keys")
+        if (guarded(pane, "if-shell -F -t $target ${quote(allowed)} $send 'display-message -p $mouseRefused'")
+                .lineSequence().any { it == mouseRefused }) {
+            throw TmuxError(refusal)
         }
     }
 
@@ -412,9 +419,10 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         private const val ready = "__TMUX_ANDROID_TARGET_OK__"
         private const val stale = "__TMUX_ANDROID_TARGET_GONE__"
         private const val pasteRefused = "__TMUX_ANDROID_PASTE_REFUSED__"
-        private const val clickRefused = "__TMUX_ANDROID_CLICK_REFUSED__"
+        private const val mouseRefused = "__TMUX_ANDROID_MOUSE_REFUSED__"
         private const val cursorPrefix = "__TMUX_ANDROID_CURSOR__\t"
-        private const val cursorFormat = cursorPrefix + "#{cursor_flag}\t#{cursor_x}\t#{cursor_y}\t#{pane_width}\t#{pane_height}\t#{pane_in_mode}"
+        private const val cursorFormat = cursorPrefix + "#{cursor_flag}\t#{cursor_x}\t#{cursor_y}\t#{pane_width}\t#{pane_height}\t#{pane_in_mode}" +
+            "\t#{mouse_any_flag}\t#{mouse_sgr_flag}\t#{pane_input_off}"
         private val listFormat = listOf(
             "#{pid}:#{start_time}", "#{session_id}", "#{session_name}",
             "#{window_id}", "#{window_index}", "#{window_name}", "#{pane_id}",

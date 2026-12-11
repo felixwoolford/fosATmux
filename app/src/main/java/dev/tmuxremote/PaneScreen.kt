@@ -44,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -156,7 +157,7 @@ internal fun PaneScreen(
         if (filesOpen) filesOpen = false else closeComposer()
     }
 
-    fun tapLivePane(anchor: PaneEditAnchor?, click: PaneClick?) {
+    fun tapLivePane(anchor: PaneEditAnchor?, click: PaneMouseCell?) {
         if (!canAct || outputState.heldOutput != null || (direct && !directKeyboard.ready)) return
         anchor?.let(outputState::anchorTap)
         if (!direct) {
@@ -273,12 +274,17 @@ internal fun PaneScreen(
                             if (filesOpen) {
                                 PaneFiles(Modifier.fillMaxSize(), remote.online) { remote.readDirectory(revision, ref, it) }
                             } else {
-                                PaneOutput(Modifier.fillMaxSize().pinchFontSize(textSize, onResize = {
-                                    outputState.clearTapAnchor()
-                                    textSize = it
-                                }, onFinish = ::saveOutputTextSize), outputState, remote.preview, wrap, textSize, colors,
+                                PaneOutput(Modifier.fillMaxSize(), outputState, remote.preview, wrap, textSize, colors,
                                     showGrip = !composing, liveGrid = pane?.geometry?.takeIf { remote.online && remote.preview != null },
-                                    onLiveTap = ::tapLivePane)
+                                    onLiveTap = ::tapLivePane, onResize = {
+                                        outputState.clearTapAnchor()
+                                        textSize = it
+                                    }, onFinishResize = ::saveOutputTextSize, wheelConnection = remote.directConnection,
+                                    onWheel = { connection, cell, steps ->
+                                        if (canAct && !remote.busy && outputState.heldOutput == null) {
+                                            scope.launch { remote.scrollPane(revision, ref, connection, cell, steps) }
+                                        }
+                                    })
                             }
                             if (!composing) {
                                 ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
@@ -514,7 +520,9 @@ private fun rememberPaneOutputState(output: FocusedPaneSnapshot?, paneHeight: In
 @Composable
 private fun PaneOutput(
     modifier: Modifier, state: PaneOutputState, output: FocusedPaneSnapshot?, wrap: Boolean, textSize: Int,
-    colors: Boolean, showGrip: Boolean, liveGrid: PaneGeometry?, onLiveTap: (PaneEditAnchor?, PaneClick?) -> Unit,
+    colors: Boolean, showGrip: Boolean, liveGrid: PaneGeometry?, onLiveTap: (PaneEditAnchor?, PaneMouseCell?) -> Unit,
+    onResize: (Int) -> Unit, onFinishResize: (Int) -> Unit, wheelConnection: DirectConnection?,
+    onWheel: (DirectConnection, PaneMouseCell, Int) -> Unit,
 ) {
     val vertical = state.vertical
     val latestOutput = rememberUpdatedState(output)
@@ -539,8 +547,33 @@ private fun PaneOutput(
     // The closed grip's hit area overlaps the pane, but its visible pill stays below the last line.
     val padding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = if (showGrip) 8.dp else 4.dp)
     val background = terminalSurface(colors)
+    val wheelLayouts = remember { mutableMapOf<Int, TextLayoutResult>() }
+    val density = LocalDensity.current
+    val inset = with(density) { 8.dp.toPx() }
+    val approximateCellWidth = with(density) { textSize.sp.toPx() * 0.6f }.coerceAtLeast(1f)
+    val wheelTarget = wheelConnection?.takeIf { liveGrid != null && liveGrid.width > 0 && liveGrid.height > 0 &&
+        output?.sgrMouse == true && state.heldOutput == null }
+    val gestures = Modifier.paneTwoFingerGestures(textSize, onResize, onFinishResize, wheelTarget) { at, steps ->
+        if (wheelTarget != null && liveGrid != null) {
+            val info = vertical.layoutInfo
+            val bottom = info.viewportSize.height - info.beforeContentPadding
+            val item = info.visibleItemsInfo.firstOrNull { at.y >= bottom - it.offset - it.size && at.y < bottom - it.offset }
+            val fromBottom = item?.key as? Int
+            val cell = if (item != null && fromBottom != null) {
+                val x = at.x - inset + if (wrap) 0 else state.horizontal.value
+                val top = bottom - item.offset - item.size
+                val column = wheelLayouts[fromBottom]?.let { paneColumnAt(it, Offset(x, at.y - top)) }
+                    ?: (x / approximateCellWidth).toInt().coerceIn(0, liveGrid.width - 1)
+                PaneMouseCell.onLiveRow(column, fromBottom, liveGrid.width, liveGrid.height)
+            } else {
+                // Tapping the blank viewport margin has no glyph to map; wheel over the pane itself.
+                PaneMouseCell(liveGrid.width / 2, liveGrid.height / 2, liveGrid.width, liveGrid.height)
+            }
+            if (cell != null) onWheel(wheelTarget, cell, steps)
+        }
+    }
 
-    BoxWithConstraints(modifier.clipToBounds().background(background)) {
+    BoxWithConstraints(modifier.then(gestures).clipToBounds().background(background)) {
         val viewportWidth = maxWidth
         val columnWidth = if (wrap) viewportWidth else {
             // Measure the full snapshot rather than the visible rows; panning stays stable as rows scroll.
@@ -561,6 +594,7 @@ private fun PaneOutput(
                         items(lines, key = { it.first }) { (fromBottom, line) ->
                             if (liveGrid != null && fromBottom < liveGrid.height && state.heldOutput == null) {
                                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                                DisposableEffect(fromBottom) { onDispose { wheelLayouts.remove(fromBottom) } }
                                 val tap by rememberUpdatedState<(Offset) -> Unit> { at ->
                                     val textLayout = layout
                                     val anchor = textLayout?.let {
@@ -571,13 +605,16 @@ private fun PaneOutput(
                                             (bottom - top).roundToInt())
                                     }
                                     val click = textLayout?.let { paneColumnAt(it, at) }?.let { column ->
-                                        PaneClick.onLiveRow(column, fromBottom, liveGrid.width, liveGrid.height)
+                                        PaneMouseCell.onLiveRow(column, fromBottom, liveGrid.width, liveGrid.height)
                                     }
                                     onLiveTap(anchor, click)
                                 }
                                 val observeTap = remember { { at: Offset -> tap(at) } }
                                 Text(line, Modifier.fillMaxWidth().observePaneTap(observeTap), style = style, softWrap = wrap,
-                                    maxLines = if (wrap) Int.MAX_VALUE else 1, onTextLayout = { layout = it })
+                                    maxLines = if (wrap) Int.MAX_VALUE else 1, onTextLayout = {
+                                        layout = it
+                                        wheelLayouts[fromBottom] = it
+                                    })
                             } else {
                                 Text(line, style = style, softWrap = wrap, maxLines = if (wrap) Int.MAX_VALUE else 1)
                             }

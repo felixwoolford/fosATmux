@@ -5,6 +5,38 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FontPinchTest {
+    @Test fun parallelTravelLocksToWheelAndPreservesDirection() {
+        val motion = TwoFingerMotion(8f)
+        motion.move(0f, 4f, 0f, 1f)
+        assertNull(motion.action)
+        motion.move(2f, 54f, 2f, 1.03f)
+        assertEquals(TwoFingerAction.WHEEL, motion.action)
+        assertEquals(2, motion.wheelSteps(28f))
+        motion.move(0f, -114f, 22f, 1.3f)
+        assertEquals(TwoFingerAction.WHEEL, motion.action)
+        assertEquals(-2, motion.wheelSteps(28f))
+        motion.move(0f, -1000f, 0f, 1f)
+        assertEquals(-MAX_WHEEL_STEPS, motion.wheelSteps(28f))
+    }
+
+    @Test fun changingSpreadLocksToPinchAndNeverSendsWheel() {
+        val motion = TwoFingerMotion(8f)
+        motion.move(1f, 0f, 4f, 1.1f)
+        motion.move(2f, 6f, 8f, 1.1f)
+        assertEquals(TwoFingerAction.PINCH, motion.action)
+        assertEquals(1.21f, motion.zoom, 0.0001f)
+        motion.move(0f, 90f, 0f, 1f)
+        assertEquals(TwoFingerAction.PINCH, motion.action)
+        assertEquals(0, motion.wheelSteps(28f))
+    }
+
+    @Test fun horizontalTravelDoesNotBecomeWheelInput() {
+        val motion = TwoFingerMotion(8f)
+        motion.move(45f, 15f, 0f, 1f)
+        assertNull(motion.action)
+        assertEquals(0, motion.wheelSteps(28f))
+    }
+
     @Test fun smallPinchMovementsAccumulateWithoutRoundingAwayTheGesture() {
         val pinch = FontPinch(8)
         assertNull(pinch.resize(1.04f))

@@ -2,14 +2,22 @@ package dev.tmuxremote
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sign
 
 internal class FontPinch(val initialSize: Int) {
     private var scaled = initialSize.toFloat()
@@ -26,26 +34,97 @@ internal class FontPinch(val initialSize: Int) {
     }
 }
 
+internal enum class TwoFingerAction { PINCH, WHEEL }
+
+/** Lock to the first clear intent so a drag cannot also change the font size. */
+internal class TwoFingerMotion(private val slop: Float) {
+    private var horizontal = 0f
+    private var vertical = 0f
+    private var spread = 0f
+    var action: TwoFingerAction? = null
+        private set
+    var zoom = 1f
+        private set
+
+    fun move(dx: Float, dy: Float, spreadChange: Float, zoomChange: Float) {
+        horizontal += dx
+        vertical += dy
+        spread += spreadChange
+        zoom *= zoomChange
+        if (action != null) return
+        val scale = abs(spread)
+        val travel = maxOf(abs(horizontal), abs(vertical))
+        action = when {
+            scale >= slop && scale >= travel * 0.75f -> TwoFingerAction.PINCH
+            abs(vertical) >= slop && abs(vertical) > abs(horizontal) * 1.25f && abs(vertical) > scale * 1.5f -> TwoFingerAction.WHEEL
+            else -> null
+        }
+    }
+
+    fun wheelSteps(step: Float): Int {
+        if (action != TwoFingerAction.WHEEL || abs(vertical) < slop) return 0
+        return vertical.sign.toInt() * (abs(vertical) / step).roundToInt().coerceIn(1, MAX_WHEEL_STEPS)
+    }
+}
+
 @Composable
-internal fun Modifier.pinchFontSize(size: Int, onResize: (Int) -> Unit, onFinish: (Int) -> Unit): Modifier {
+internal fun Modifier.pinchFontSize(size: Int, onResize: (Int) -> Unit, onFinish: (Int) -> Unit): Modifier =
+    paneTwoFingerGestures(size, onResize, onFinish)
+
+@Composable
+internal fun Modifier.paneTwoFingerGestures(
+    size: Int, onResize: (Int) -> Unit, onFinish: (Int) -> Unit,
+    wheelConnection: DirectConnection? = null, onWheel: ((Offset, Int) -> Unit)? = null,
+): Modifier {
     val currentSize by rememberUpdatedState(size)
     val resize by rememberUpdatedState(onResize)
     val finish by rememberUpdatedState(onFinish)
-    return pointerInput(Unit) {
+    val wheel by rememberUpdatedState(onWheel)
+    return pointerInput(wheelConnection) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             var pinch: FontPinch? = null
+            var motion: TwoFingerMotion? = null
+            var start: Offset? = null
+            var claimed = false
+            var fingersLifted = false
+            var wheelCancelled = false
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.changes.count { it.pressed } >= 2) {
-                        val scale = pinch ?: FontPinch(currentSize).also { pinch = it }
-                        scale.resize(event.calculateZoom())?.let(resize)
+                    val pressed = event.changes.filter { it.pressed }
+                    val released = event.changes.any { it.changedToUp() }
+                    if (pressed.size >= 2) {
+                        claimed = true
+                        if (pressed.size != 2 || fingersLifted) wheelCancelled = true
+                        if (start == null && wheelConnection?.valid == true && wheel != null &&
+                            pressed.size == 2 && pressed.all { it.type == PointerType.Touch }) {
+                            start = (pressed[0].position + pressed[1].position) / 2f
+                            motion = TwoFingerMotion(viewConfiguration.touchSlop)
+                        }
+                        val zoom = event.calculateZoom()
+                        val intent = motion
+                        if (intent == null && !fingersLifted) {
+                            val scale = pinch ?: FontPinch(currentSize).also { pinch = it }
+                            scale.resize(zoom)?.let(resize)
+                        } else if (intent != null && !wheelCancelled && pressed.all { it.previousPressed }) {
+                            val wasPending = intent.action == null
+                            val delta = event.calculatePan()
+                            val spread = event.calculateCentroidSize() - event.calculateCentroidSize(useCurrent = false)
+                            intent.move(delta.x, delta.y, spread, zoom)
+                            if (intent.action == TwoFingerAction.PINCH) {
+                                val scale = pinch ?: FontPinch(currentSize).also { pinch = it }
+                                scale.resize(if (wasPending) intent.zoom else zoom)?.let(resize)
+                            }
+                        }
+                    } else if (claimed) fingersLifted = true
+                    // Don't turn the tail of a multi-touch gesture into a local swipe or tap.
+                    if (claimed) event.changes.forEach { it.consume() }
+                    if (pressed.isEmpty() && released && !wheelCancelled && wheelConnection?.valid == true) {
+                        val steps = motion?.wheelSteps(28.dp.toPx()) ?: 0
+                        if (steps != 0) start?.let { wheel?.invoke(it, steps) }
                     }
-                    // Claim multi-touch before the child handles scroll or selection. Leave a
-                    // one-finger gesture entirely alone, and don't turn a pinch's tail into a drag.
-                    if (pinch != null) event.changes.forEach { it.consume() }
-                } while (event.changes.any { it.pressed })
+                } while (pressed.isNotEmpty())
             } finally {
                 pinch?.let { if (it.size != it.initialSize) finish(it.size) }
             }
