@@ -1,8 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application") version "8.13.2"
     id("org.jetbrains.kotlin.android") version "2.2.21"
     id("org.jetbrains.kotlin.plugin.compose") version "2.2.21"
 }
+
+val appVersion = providers.fileContents(rootProject.layout.projectDirectory.file("version.properties")).asText.map { text ->
+    Properties().apply { load(text.reader()) }
+}.get()
 
 android {
     namespace = "dev.tmuxremote"
@@ -12,8 +18,8 @@ android {
         applicationId = "dev.tmuxremote"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = appVersion.getProperty("versionCode").toInt()
+        versionName = appVersion.getProperty("versionName")
     }
     buildFeatures { compose = true }
     compileOptions {
