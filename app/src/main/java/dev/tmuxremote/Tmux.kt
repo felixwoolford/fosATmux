@@ -200,6 +200,11 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
             when (step) {
                 is MacroStep.Type -> literalKeyCommand(pane, step.text)
                 is MacroStep.Key -> keyCommand(pane, step.key, step.modifier)
+                is MacroStep.ModifiedLetter -> when (step.modifier) {
+                    PaneModifier.SHIFT -> literalKeyCommand(pane, step.letter.uppercaseChar().toString())
+                    PaneModifier.CTRL -> namedKeyCommand(pane, "C-${step.letter.lowercaseChar()}")
+                    PaneModifier.ALT -> namedKeyCommand(pane, "M-${step.letter}")
+                }
             }
         }
         guarded(pane, operation)
@@ -343,8 +348,10 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
     private fun literalKeyCommand(pane: PaneRef, text: String) =
         "send-keys -t ${quote(pane.target)} -l -- ${quote(text)}"
 
-    private fun keyCommand(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) =
-        "send-keys -t ${quote(pane.target)} ${modifier?.prefix.orEmpty()}${key.tmuxName}"
+    private fun keyCommand(pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null) = namedKeyCommand(pane,
+        if (key == PaneKey.TAB && modifier == PaneModifier.SHIFT) "BTab" else "${modifier?.prefix.orEmpty()}${key.tmuxName}")
+
+    private fun namedKeyCommand(pane: PaneRef, name: String) = "send-keys -t ${quote(pane.target)} $name"
 
     private fun guarded(pane: PaneRef, operation: String, input: String? = null, appendInputNewline: Boolean = true): String {
         // Check inside the same tmux command queue. Pane IDs are reused after a server restart.

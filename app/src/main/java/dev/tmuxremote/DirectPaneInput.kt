@@ -94,6 +94,7 @@ internal fun DirectPaneInput(
     var message by remember { mutableStateOf<String?>(null) }
     val active = online && armedConnection === connection && !stopped
     val queue = remember(connection, activation) { DirectInputQueue() }
+    var armedModifier by remember(queue) { mutableStateOf<PaneModifier?>(null) }
     val send by rememberUpdatedState(dispatch)
     DisposableEffect(queue) { onDispose { queue.discard() } }
     LaunchedEffect(queue, active) {
@@ -112,7 +113,16 @@ internal fun DirectPaneInput(
         }
     }
     fun offer(step: MacroStep) {
-        if (active && !queue.offer(step)) message = "Input buffer full. The latest key wasn’t sent."
+        if (!active) return
+        val input = step.withDirectModifier(armedModifier)
+        when {
+            input == null -> message = "Use a letter or a key with Mod. Clear Mod to paste or type other characters."
+            !queue.offer(input) -> message = "Input buffer full. The latest key wasn’t sent."
+            else -> {
+                armedModifier = null
+                message = null
+            }
+        }
     }
 
     if (!active) {
@@ -131,22 +141,32 @@ internal fun DirectPaneInput(
                     field.onUnsupported = { message = "Use Draft for multiline or long pasted text." }
                 })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                for ((key, glyph) in directButtons) {
-                    OutlinedButton(onClick = { offer(MacroStep.Key(key)) }, modifier = Modifier.weight(1f)
-                        .semantics { contentDescription = "Remote ${key.label}" },
-                        contentPadding = PaddingValues(0.dp)) {
-                        Text(glyph, Modifier.clearAndSetSemantics {}, maxLines = 1)
-                    }
+                for ((key, glyph) in directArrows) {
+                    DirectKeyButton(Modifier.weight(1f), key, glyph) { offer(it) }
                 }
+                val keyboardShown = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                PaneModifierMenu(Modifier.weight(1f), armedModifier, enabled = true, keepKeyboardOpen = keyboardShown) {
+                    armedModifier = it
+                    message = null
+                }
+                DirectKeyButton(Modifier.weight(1f), PaneKey.TAB, "Tab") { offer(it) }
+                DirectKeyButton(Modifier.weight(1f), PaneKey.ESCAPE, "Esc") { offer(it) }
             }
         }
     }
     message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
-private val directButtons = listOf(
+@Composable
+private fun DirectKeyButton(modifier: Modifier, key: PaneKey, label: String, onKey: (MacroStep.Key) -> Unit) {
+    OutlinedButton(onClick = { onKey(MacroStep.Key(key)) },
+        modifier = modifier.semantics { contentDescription = "Remote ${key.label}" }, contentPadding = PaddingValues(0.dp)) {
+        Text(label, Modifier.clearAndSetSemantics {}, maxLines = 1)
+    }
+}
+
+private val directArrows = listOf(
     PaneKey.LEFT to "←", PaneKey.UP to "↑", PaneKey.DOWN to "↓", PaneKey.RIGHT to "→",
-    PaneKey.BACKSPACE to "⌫", PaneKey.ESCAPE to "Esc", PaneKey.ENTER to "↵",
 )
 
 /** Only committed text goes to the pane. The native edit buffer holds any IME pre-edit text. */

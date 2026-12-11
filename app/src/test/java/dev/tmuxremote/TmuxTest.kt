@@ -333,6 +333,19 @@ class TmuxTest {
         assertEquals(1, commands.size)
     }
 
+    @Test fun directModifiersAndTabUseTmuxKeyNamesNotLiteralText() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val target = "'\\''\$0:@2.%1'\\''"
+        val tmux = Tmux { command ->
+            assertTrue(command.contains(listOf("Tab", "BTab", "C-Enter", "C-c", "M-b", "-l -- '\\''Z'\\''")
+                .joinToString(" ; ") { "send-keys -t $target $it" }))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        tmux.sendInputSteps(pane, listOf(MacroStep.Key(PaneKey.TAB), MacroStep.Key(PaneKey.TAB, PaneModifier.SHIFT),
+            MacroStep.Key(PaneKey.ENTER, PaneModifier.CTRL), MacroStep.ModifiedLetter('C', PaneModifier.CTRL),
+            MacroStep.ModifiedLetter('b', PaneModifier.ALT), MacroStep.ModifiedLetter('z', PaneModifier.SHIFT)))
+    }
+
     @Test fun staleKeyMacroDoesNotRetryAgainstAnotherPane() {
         var calls = 0
         val tmux = Tmux { calls++; CommandResult(0, "__TMUX_ANDROID_TARGET_GONE__\n", "") }

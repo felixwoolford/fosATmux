@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
 
 internal val PANE_KEY_STRIP_HEIGHT = 52.dp
 private val keyPadding = PaddingValues(horizontal = 2.dp)
@@ -41,7 +42,6 @@ internal fun PaneKeyStrip(
     onSend: () -> Unit, onKey: (PaneKey, PaneModifier?) -> Unit, onMacro: (PaneKeyMacro) -> Unit,
 ) {
     var armed by remember { mutableStateOf<PaneModifier?>(null) }
-    var modifiersOpen by remember { mutableStateOf(false) }
     fun press(key: PaneKey) {
         val next = armed
         armed = null
@@ -51,29 +51,7 @@ internal fun PaneKeyStrip(
     Row(Modifier.fillMaxWidth().height(PANE_KEY_STRIP_HEIGHT).padding(bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         PaneMacros(Modifier.weight(1f), canAct, hasDraft, onDraft, onMacro)
-        Box(Modifier.weight(1f)) {
-            val selected = armed
-            if (selected == null) {
-                OutlinedButton(onClick = { modifiersOpen = true }, enabled = canAct,
-                    modifier = Modifier.fillMaxWidth(), contentPadding = keyPadding) { Text("Mod", maxLines = 1) }
-            } else {
-                FilledTonalButton(onClick = { modifiersOpen = true }, enabled = canAct,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${selected.label} armed" },
-                    contentPadding = keyPadding) { Text(selected.label, maxLines = 1) }
-            }
-            DropdownMenu(expanded = modifiersOpen, onDismissRequest = { modifiersOpen = false }) {
-                if (armed != null) DropdownMenuItem(text = { Text("Clear modifier") }, onClick = {
-                    armed = null
-                    modifiersOpen = false
-                })
-                PaneModifier.entries.forEach { modifier ->
-                    DropdownMenuItem(text = { Text(modifier.label) }, onClick = {
-                        armed = modifier
-                        modifiersOpen = false
-                    })
-                }
-            }
-        }
+        PaneModifierMenu(Modifier.weight(1f), armed, canAct) { armed = it }
         OutlinedButton(onClick = { press(PaneKey.ENTER) }, enabled = canAct,
             modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Enter", maxLines = 1) }
         OutlinedButton(onClick = { press(PaneKey.ESCAPE) }, enabled = canAct,
@@ -81,6 +59,37 @@ internal fun PaneKeyStrip(
         Button(onClick = onSend, enabled = canAct && hasDraft, modifier = Modifier.weight(1f),
             colors = ButtonDefaults.buttonColors(containerColor = tmuxGreen, contentColor = onTmuxGreen),
             contentPadding = keyPadding) { Text("Send", maxLines = 1) }
+    }
+}
+
+@Composable
+internal fun PaneModifierMenu(
+    modifier: Modifier, armed: PaneModifier?, enabled: Boolean, keepKeyboardOpen: Boolean = false,
+    onChange: (PaneModifier?) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        if (armed == null) {
+            OutlinedButton(onClick = { open = true }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth(), contentPadding = keyPadding) { Text("Mod", maxLines = 1) }
+        } else {
+            FilledTonalButton(onClick = { open = true }, enabled = enabled,
+                modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${armed.label} armed" },
+                contentPadding = keyPadding) { Text(armed.label, maxLines = 1) }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false },
+            properties = PopupProperties(focusable = !keepKeyboardOpen)) {
+            if (armed != null) DropdownMenuItem(text = { Text("Clear modifier") }, onClick = {
+                open = false
+                onChange(null)
+            })
+            PaneModifier.entries.forEach { choice ->
+                DropdownMenuItem(text = { Text(choice.label) }, onClick = {
+                    open = false
+                    onChange(choice)
+                })
+            }
+        }
     }
 }
 

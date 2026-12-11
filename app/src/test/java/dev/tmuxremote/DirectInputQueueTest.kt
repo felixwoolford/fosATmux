@@ -18,6 +18,16 @@ class DirectInputQueueTest {
         assertEquals(listOf(MacroStep.Type("a "), backspace, MacroStep.Type("β"), MacroStep.Key(PaneKey.LEFT)), queue.nextBatch())
     }
 
+    @Test fun appliesModifiersToNamedKeysAndSingleLettersButNotPastes() {
+        assertEquals(MacroStep.Key(PaneKey.TAB, PaneModifier.SHIFT), MacroStep.Key(PaneKey.TAB).withDirectModifier(PaneModifier.SHIFT))
+        assertEquals(MacroStep.Key(PaneKey.ENTER, PaneModifier.CTRL), MacroStep.Key(PaneKey.ENTER).withDirectModifier(PaneModifier.CTRL))
+        assertEquals(MacroStep.ModifiedLetter('c', PaneModifier.CTRL), MacroStep.Type("c").withDirectModifier(PaneModifier.CTRL))
+        assertEquals(MacroStep.Key(PaneKey.CTRL_ENTER), MacroStep.Key(PaneKey.CTRL_ENTER).withDirectModifier(PaneModifier.ALT))
+        assertNull(MacroStep.Type("cat").withDirectModifier(PaneModifier.CTRL))
+        assertNull(MacroStep.Type("π").withDirectModifier(PaneModifier.CTRL))
+        assertEquals(MacroStep.Type("cat"), MacroStep.Type("cat").withDirectModifier(null))
+    }
+
     @Test fun discardsUnsentInputEvenIfTheBatchWasAlreadyForming() = runBlocking {
         val queue = DirectInputQueue()
         assertTrue(queue.offer(MacroStep.Type("a")))

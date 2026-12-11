@@ -3,6 +3,9 @@ package dev.tmuxremote
 internal sealed interface MacroStep {
     data class Type(val text: String) : MacroStep
     data class Key(val key: PaneKey, val modifier: PaneModifier? = null) : MacroStep
+    data class ModifiedLetter(val letter: Char, val modifier: PaneModifier) : MacroStep {
+        init { require(letter in 'a'..'z' || letter in 'A'..'Z') }
+    }
 }
 
 /** A validated sequence of literal text and pane keys, not a shell or tmux command. */

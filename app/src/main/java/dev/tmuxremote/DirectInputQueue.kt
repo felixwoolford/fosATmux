@@ -12,6 +12,17 @@ internal class DirectConnection {
     fun invalidate() { valid = false }
 }
 
+/** Do not reinterpret pasted text as a modified key or combine with a hardware modifier. */
+internal fun MacroStep.withDirectModifier(modifier: PaneModifier?): MacroStep? {
+    if (modifier == null) return this
+    return when (this) {
+        is MacroStep.Key -> if (key == PaneKey.CTRL_ENTER || this.modifier != null) this else copy(modifier = modifier)
+        is MacroStep.Type -> text.singleOrNull()?.takeIf { it in 'a'..'z' || it in 'A'..'Z' }
+            ?.let { MacroStep.ModifiedLetter(it, modifier) }
+        is MacroStep.ModifiedLetter -> this
+    }
+}
+
 /** One queue per activation and connection. It batches keys, but never resends a batch. */
 internal class DirectInputQueue {
     private val input = Channel<MacroStep>(capacity = 64)
