@@ -1,3 +1,7 @@
+# local development
+AGENTS.md
+SPEC.md
+
 # Android / Gradle build output and local SDK path
 .gradle/
 .kotlin/
