@@ -141,6 +141,8 @@ internal fun DirectPaneInput(
                     field.onUnsupported = { message = "Use Draft for multiline or long pasted text." }
                 })
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                DirectKeyButton(Modifier.weight(1f), PaneKey.ESCAPE, "Esc") { offer(it) }
+                DirectKeyButton(Modifier.weight(1f), PaneKey.TAB, "Tab") { offer(it) }
                 for ((key, glyph) in directArrows) {
                     DirectKeyButton(Modifier.weight(1f), key, glyph) { offer(it) }
                 }
@@ -149,8 +151,6 @@ internal fun DirectPaneInput(
                     armedModifier = it
                     message = null
                 }
-                DirectKeyButton(Modifier.weight(1f), PaneKey.TAB, "Tab") { offer(it) }
-                DirectKeyButton(Modifier.weight(1f), PaneKey.ESCAPE, "Esc") { offer(it) }
             }
         }
     }
