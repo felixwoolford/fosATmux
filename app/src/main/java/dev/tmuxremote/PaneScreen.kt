@@ -94,7 +94,7 @@ internal const val MAX_TEXT_SIZE = 22
 private const val DEFAULT_DRAFT_TEXT_SIZE = 8
 private val terminalForeground = Color(0xFFE4E8EE)
 private val terminalBackground = Color(0xFF151A21)
-private val waitingForOutput = listOf(TerminalLine("Waiting for pane output…"))
+private val waitingForOutput = FocusedPaneSnapshot(listOf(TerminalLine("Waiting for pane output…")))
 
 @Composable
 internal fun PaneScreen(
@@ -117,7 +117,7 @@ internal fun PaneScreen(
     var filesOpen by remember { mutableStateOf(false) }
     var direct by remember { mutableStateOf(false) }
     var reply by rememberSaveable { mutableStateOf("") }
-    val outputState = rememberPaneOutputState()
+    val outputState = rememberPaneOutputState(remote.preview, pane?.geometry?.height ?: Int.MAX_VALUE)
     LaunchedEffect(filesOpen) {
         if (!filesOpen) outputState.restoreScroll()
     }
@@ -272,9 +272,7 @@ internal fun PaneScreen(
                                 }
                                 if (direct) {
                                     DirectPaneInput(remote.online && pane != null && remote.preview != null, remote.directConnection) { connection, steps ->
-                                        remote.sendDirect(revision, ref, connection, steps).also { sent ->
-                                            if (sent) outputState.followLatest()
-                                        }
+                                        remote.sendDirect(revision, ref, connection, steps)
                                     }
                                 } else {
                                     VerbatimTextInput {
@@ -363,22 +361,40 @@ private fun PaneKeysMenu(
 
 private class PaneOutputState(val horizontal: ScrollState) {
     val vertical = LazyListState()
-    var heldOutput by mutableStateOf<List<TerminalLine>?>(null)
+    var heldOutput by mutableStateOf<FocusedPaneSnapshot?>(null)
+        private set
+    // Null means follow the bottom. While panned, don't trim away any row that's been shown.
+    var pinnedTrim by mutableStateOf<Int?>(null)
+        private set
     var savedScroll by mutableStateOf<Pair<Int, Int>?>(null)
         private set
 
     fun saveScroll() {
-        savedScroll = if (heldOutput == null) 0 to 0 else vertical.firstVisibleItemIndex to vertical.firstVisibleItemScrollOffset
+        savedScroll = if (pinnedTrim == null) 0 to 0 else vertical.firstVisibleItemIndex to vertical.firstVisibleItemScrollOffset
+    }
+
+    fun endPan() {
+        pinnedTrim = null
+        heldOutput = null
     }
 
     fun followLatest() {
-        if (heldOutput == null && !vertical.canScrollBackward) return
-        heldOutput = null
+        endPan()
         vertical.requestScrollToItem(0)
     }
 
-    fun onUserScroll(output: List<TerminalLine>?) {
-        if (savedScroll == null && heldOutput == null && vertical.canScrollBackward) heldOutput = output
+    fun onUserScroll(output: FocusedPaneSnapshot?) {
+        if (savedScroll != null) return
+        if (!vertical.canScrollBackward) endPan()
+        else if (pinnedTrim == null) pinnedTrim = output?.bottomBlankRows ?: 0
+    }
+
+    fun refreshAt(rowFromBottom: Int?, paneHeight: Int, output: FocusedPaneSnapshot?) {
+        val trim = pinnedTrim ?: return
+        // A shorter phone viewport can pan over the live grid without entering tmux history.
+        if (rowFromBottom != null) heldOutput = if (rowFromBottom >= paneHeight) heldOutput ?: output else null
+        val displayed = heldOutput ?: output
+        if (displayed != null && displayed.bottomBlankRows < trim) pinnedTrim = displayed.bottomBlankRows
     }
 
     suspend fun restoreScroll() {
@@ -390,21 +406,34 @@ private class PaneOutputState(val horizontal: ScrollState) {
     }
 }
 
+private data class PaneViewport(
+    val awayFromLatest: Boolean, val scrolling: Boolean, val panned: Boolean, val firstRow: Int?,
+    val paneHeight: Int, val latest: FocusedPaneSnapshot?,
+)
+
 @Composable
-private fun rememberPaneOutputState(): PaneOutputState {
-    // Keep paused output and scroll while Files is open, but don't restore a stale snapshot after restart.
+private fun rememberPaneOutputState(output: FocusedPaneSnapshot?, paneHeight: Int): PaneOutputState {
+    // Keep the pane's viewport while Files is open, but don't restore a stale snapshot after restart.
     val horizontal = rememberScrollState()
     val state = remember(horizontal) { PaneOutputState(horizontal) }
     val vertical = state.vertical
+    val latest by rememberUpdatedState(output)
+    val liveHeight by rememberUpdatedState(paneHeight)
     LaunchedEffect(state) {
         snapshotFlow {
-            if (state.savedScroll == null) vertical.canScrollBackward to vertical.isScrollInProgress else null
+            if (state.savedScroll != null) null else {
+                val firstIndex = vertical.firstVisibleItemIndex
+                val firstRow = vertical.layoutInfo.visibleItemsInfo.firstOrNull { it.index == firstIndex }?.key as? Int
+                PaneViewport(vertical.canScrollBackward, vertical.isScrollInProgress, state.pinnedTrim != null,
+                    firstRow, liveHeight, latest)
+            }
         }.collect { position ->
             if (position == null) return@collect
-            val (awayFromLatest, scrolling) = position
-            if (!awayFromLatest) state.heldOutput = null
-            // IME/inset changes and wrapped-line remeasurement can shift the list without a scroll gesture.
-            else if (!scrolling && state.heldOutput == null) state.followLatest()
+            when {
+                position.panned && position.scrolling && !position.awayFromLatest -> state.endPan()
+                position.panned -> state.refreshAt(position.firstRow, position.paneHeight, position.latest)
+                position.awayFromLatest && !position.scrolling -> state.followLatest()
+            }
         }
     }
     return state
@@ -412,7 +441,7 @@ private fun rememberPaneOutputState(): PaneOutputState {
 
 @Composable
 private fun PaneOutput(
-    modifier: Modifier, state: PaneOutputState, output: List<TerminalLine>?, wrap: Boolean, textSize: Int,
+    modifier: Modifier, state: PaneOutputState, output: FocusedPaneSnapshot?, wrap: Boolean, textSize: Int,
     colors: Boolean, showGrip: Boolean,
 ) {
     val vertical = state.vertical
@@ -426,7 +455,8 @@ private fun PaneOutput(
         }
     }
     val display = state.heldOutput ?: output ?: waitingForOutput
-    val lines = remember(display, colors) { display.asReversed().map { line -> line.annotated(colors) } }
+    val trim = state.pinnedTrim
+    val lines = remember(display, colors, trim) { display.displayRows(trim).map { it.fromBottom to it.line.annotated(colors) } }
     val style = terminalTextStyle(textSize, colors)
     // The closed grip's hit area overlaps the pane, but its visible pill stays below the last line.
     val padding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = if (showGrip) 8.dp else 4.dp)
@@ -438,7 +468,7 @@ private fun PaneOutput(
             // Measure the full snapshot rather than the visible rows; panning stays stable as rows scroll.
             val measurer = rememberTextMeasurer(cacheSize = 256)
             val widthPx = remember(lines, style, measurer) {
-                lines.maxOf { line -> measurer.measure(line, style, softWrap = false, maxLines = 1).size.width }
+                lines.maxOf { (_, line) -> measurer.measure(line, style, softWrap = false, maxLines = 1).size.width }
             }
             val measured = with(LocalDensity.current) { widthPx.coerceAtMost(32_760).toDp() }
             maxOf(viewportWidth, measured + 16.dp)
@@ -450,7 +480,7 @@ private fun PaneOutput(
                 SelectionContainer(Modifier.width(columnWidth).fillMaxHeight()) {
                     LazyColumn(Modifier.fillMaxSize().nestedScroll(userScroll), state = vertical, reverseLayout = true,
                         verticalArrangement = Arrangement.Bottom, contentPadding = padding) {
-                        items(lines) { line ->
+                        items(lines, key = { it.first }) { (_, line) ->
                             Text(line, style = style, softWrap = wrap,
                                 maxLines = if (wrap) Int.MAX_VALUE else 1)
                         }
@@ -458,7 +488,7 @@ private fun PaneOutput(
                 }
             }
         }
-        if (state.heldOutput != null) {
+        if (state.pinnedTrim != null && vertical.canScrollBackward) {
             Button(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), onClick = state::followLatest) {
                 Text("Jump to latest")
             }

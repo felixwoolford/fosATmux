@@ -316,6 +316,13 @@ class TmuxTest {
         assertEquals(1, calls)
     }
 
+    @Test fun focusedCaptureCanPreserveTrailingGridRows() {
+        val tmux = Tmux { CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\nedit\n\n\n", "") }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        assertEquals("edit\n\n\n", tmux.capture(pane, styled = true, preserveRows = true))
+        assertEquals("edit", tmux.capture(pane, styled = true))
+    }
+
     @Test fun distinguishesLiteralTypingFromStandaloneKeysAndCombinedSend() {
         val commands = mutableListOf<String>()
         val tmux = Tmux { command ->

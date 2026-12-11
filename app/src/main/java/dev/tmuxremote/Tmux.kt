@@ -111,7 +111,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         return result.stdout.lineSequence().filter { it.isNotEmpty() }.map(::parsePane).toList()
     }
 
-    fun capture(pane: PaneRef, styled: Boolean = false, visibleOnly: Boolean = false): String {
+    fun capture(pane: PaneRef, styled: Boolean = false, visibleOnly: Boolean = false, preserveRows: Boolean = false): String {
         val bounds = "-S ${if (visibleOnly) 0 else -160} -t ${quote(pane.target)}"
         val output = if (styled) {
             try {
@@ -122,7 +122,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
                 guarded(pane, "capture-pane -p -e $bounds")
             }
         } else guarded(pane, "capture-pane -p $bounds")
-        return output.trimEnd('\r', '\n')
+        return if (preserveRows) output else output.trimEnd('\r', '\n')
     }
 
     fun currentDirectory(pane: PaneRef): String? =

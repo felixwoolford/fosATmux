@@ -23,7 +23,7 @@ private val ansiColors = intArrayOf(
 private val cubeLevels = intArrayOf(0, 95, 135, 175, 215, 255)
 
 /** Read SGR styling from a tmux capture, not terminal commands or clickable hyperlinks. */
-internal fun parseTerminalSnapshot(snapshot: String): List<TerminalLine> {
+internal fun parseTerminalSnapshot(snapshot: String, preserveRows: Boolean = false): List<TerminalLine> {
     val lines = mutableListOf<TerminalLine>()
     val text = StringBuilder()
     var runs = mutableListOf<TerminalRun>()
@@ -99,8 +99,8 @@ internal fun parseTerminalSnapshot(snapshot: String): List<TerminalLine> {
             code == '\t' || !code.isISOControl() -> text.append(code)
         }
     }
-    finishLine()
-    while (lines.size > 1 && lines.last().text.isEmpty()) lines.removeAt(lines.lastIndex)
+    if (!preserveRows || lines.isEmpty() || !snapshot.endsWith('\n')) finishLine()
+    if (!preserveRows) while (lines.size > 1 && lines.last().text.isEmpty()) lines.removeAt(lines.lastIndex)
     return lines
 }
 

@@ -1,0 +1,17 @@
+package dev.tmuxremote
+
+/** Rows in a focused capture, including the blank cells below the last line of text. */
+internal data class FocusedPaneSnapshot(val rows: List<TerminalLine>) {
+    init { require(rows.isNotEmpty()) }
+
+    // Trim the initial view like a transcript. Keys, however, count from the real grid bottom:
+    // filling or clearing a lower row must not give every row above it a new identity.
+    val bottomBlankRows = rows.lastIndex - rows.indexOfLast { it.text.isNotEmpty() }.coerceAtLeast(0)
+
+    fun displayRows(maxTrim: Int? = null): List<FocusedPaneRow> {
+        val trim = minOf(bottomBlankRows, maxTrim ?: bottomBlankRows)
+        return (trim until rows.size).map { FocusedPaneRow(it, rows[rows.lastIndex - it]) }
+    }
+}
+
+internal data class FocusedPaneRow(val fromBottom: Int, val line: TerminalLine)

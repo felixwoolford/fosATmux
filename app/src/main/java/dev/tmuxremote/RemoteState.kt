@@ -40,7 +40,7 @@ internal class RemoteState(context: Context) {
         private set
     var panes by mutableStateOf(emptyList<Pane>())
         private set
-    var preview by mutableStateOf<List<TerminalLine>?>(null)
+    var preview by mutableStateOf<FocusedPaneSnapshot?>(null)
         private set
     var windowPreviewKey by mutableStateOf<String?>(null)
         private set
@@ -244,8 +244,9 @@ internal class RemoteState(context: Context) {
         status = if (listing.isEmpty()) "Connected · No tmux sessions" else "Connected"
     }
 
-    private fun captureFocused(tmux: Tmux, pane: PaneRef): List<TerminalLine>? =
-        try { parseTerminalSnapshot(tmux.capture(pane, styled = true)) } catch (_: PaneGone) { null }
+    private fun captureFocused(tmux: Tmux, pane: PaneRef): FocusedPaneSnapshot? = try {
+        FocusedPaneSnapshot(parseTerminalSnapshot(tmux.capture(pane, styled = true, preserveRows = true), preserveRows = true))
+    } catch (_: PaneGone) { null }
 
     suspend fun createSession(version: Int, label: String): CommandFeedback {
         val host = activeHost?.ssh ?: return CommandFeedback("No host selected.", failed = true)
@@ -331,7 +332,7 @@ internal class RemoteState(context: Context) {
         mutate(version, pane, "Pane split.") { it.split(pane, sideBySide) }
 
     suspend fun send(version: Int, pane: PaneRef, text: String, appendEnter: Boolean) =
-        mutate(version, pane, if (appendEnter) "Input sent." else "Text typed.", echoInput = true) { it.send(pane, text, appendEnter) }
+        mutate(version, pane, null, echoInput = true) { it.send(pane, text, appendEnter) }
 
     suspend fun press(version: Int, pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null): Boolean {
         val label = modifier?.let { "${it.label}+${key.label}" } ?: key.label
