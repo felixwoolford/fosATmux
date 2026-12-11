@@ -123,6 +123,7 @@ internal fun PaneScreen(
     }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val directKeyboard = remember { DirectKeyboard() }
     val scope = rememberCoroutineScope()
     val canAct = remote.online && !remote.busy && pane != null && remote.preview != null
     fun openComposer() {
@@ -259,19 +260,23 @@ internal fun PaneScreen(
                                         direct = it
                                     }
                                     ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
-                                    TextButton(onClick = {
-                                        keyboard?.hide()
-                                        focus.clearFocus()
-                                        if (!filesOpen) outputState.saveScroll()
-                                        direct = false
-                                        filesOpen = !filesOpen
-                                    }, modifier = Modifier.align(Alignment.CenterEnd).height(36.dp), enabled = filesOpen || canAct,
-                                        contentPadding = PaddingValues(horizontal = 8.dp)) {
-                                        Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
+                                    Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+                                        if (direct) DirectKeyboardButton(directKeyboard)
+                                        TextButton(onClick = {
+                                            keyboard?.hide()
+                                            focus.clearFocus()
+                                            if (!filesOpen) outputState.saveScroll()
+                                            direct = false
+                                            filesOpen = !filesOpen
+                                        }, modifier = Modifier.height(36.dp), enabled = filesOpen || canAct,
+                                            contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                            Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
+                                        }
                                     }
                                 }
                                 if (direct) {
-                                    DirectPaneInput(remote.online && pane != null && remote.preview != null, remote.directConnection) { connection, steps ->
+                                    DirectPaneInput(remote.online && pane != null && remote.preview != null, remote.directConnection,
+                                        directKeyboard) { connection, steps ->
                                         remote.sendDirect(revision, ref, connection, steps)
                                     }
                                 } else {

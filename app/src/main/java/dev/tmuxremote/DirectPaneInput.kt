@@ -4,16 +4,23 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.text.InputType
 import android.view.KeyEvent
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
+import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.TextAttribute
 import android.widget.EditText
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -28,16 +35,58 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+
+internal class DirectKeyboard {
+    private var view by mutableStateOf<EditText?>(null)
+    val ready: Boolean get() = view != null
+
+    fun attach(editor: EditText) { view = editor }
+
+    fun detach(editor: EditText) {
+        if (view !== editor) return
+        if (editor.hasFocus()) hide()
+        view = null
+    }
+
+    fun show() {
+        val editor = view ?: return
+        if (!editor.requestFocus()) return
+        editor.post {
+            if (view === editor && editor.isFocused && editor.isAttachedToWindow) {
+                editor.context.getSystemService(InputMethodManager::class.java)
+                    ?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }
+    }
+
+    fun hide() {
+        val editor = view ?: return
+        editor.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(editor.windowToken, 0)
+    }
+}
+
+@Composable
+internal fun DirectKeyboardButton(keyboard: DirectKeyboard) {
+    val shown = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    IconButton(onClick = { if (shown) keyboard.hide() else keyboard.show() }, enabled = keyboard.ready,
+        modifier = Modifier.size(width = 44.dp, height = 36.dp).semantics {
+            contentDescription = if (shown) "Hide direct keyboard" else "Show direct keyboard"
+        }) {
+        Text("⌨︎", Modifier.clearAndSetSemantics {}, fontSize = 20.sp)
+    }
+}
 
 @Composable
 internal fun DirectPaneInput(
-    online: Boolean, connection: DirectConnection, dispatch: suspend (DirectConnection, List<MacroStep>) -> Boolean,
+    online: Boolean, connection: DirectConnection, keyboard: DirectKeyboard,
+    dispatch: suspend (DirectConnection, List<MacroStep>) -> Boolean,
 ) {
     var armedConnection by remember { mutableStateOf(connection) }
     var activation by remember { mutableIntStateOf(0) }
@@ -74,20 +123,20 @@ internal fun DirectPaneInput(
             message = null
         }, enabled = online) { Text(if (online) "Resume direct input" else "Direct input paused") }
     } else {
-        val foreground = MaterialTheme.colorScheme.onSurface.toArgb()
-        val hint = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
-        AndroidView(factory = ::DirectKeyboardField, modifier = Modifier.fillMaxWidth().height(56.dp), update = { field ->
-            field.onInput = ::offer
-            field.onUnsupported = { message = "Use Draft for multiline or long pasted text." }
-            field.setTextColor(foreground)
-            field.setHintTextColor(hint)
-        })
-        Row(Modifier.fillMaxWidth().height(PANE_KEY_STRIP_HEIGHT), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            for ((key, glyph) in directButtons) {
-                OutlinedButton(onClick = { offer(MacroStep.Key(key)) }, modifier = Modifier.weight(1f)
-                    .semantics { contentDescription = "Remote ${key.label}" },
-                    contentPadding = PaddingValues(0.dp)) {
-                    Text(glyph, Modifier.clearAndSetSemantics {}, maxLines = 1)
+        Box(Modifier.fillMaxWidth().height(PANE_KEY_STRIP_HEIGHT)) {
+            // Keep a real, focusable IME target without taking a row away from the pane.
+            AndroidView(factory = { DirectKeyboardField(it).also(keyboard::attach) }, modifier = Modifier.size(1.dp),
+                onRelease = keyboard::detach, update = { field ->
+                    field.onInput = ::offer
+                    field.onUnsupported = { message = "Use Draft for multiline or long pasted text." }
+                })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for ((key, glyph) in directButtons) {
+                    OutlinedButton(onClick = { offer(MacroStep.Key(key)) }, modifier = Modifier.weight(1f)
+                        .semantics { contentDescription = "Remote ${key.label}" },
+                        contentPadding = PaddingValues(0.dp)) {
+                        Text(glyph, Modifier.clearAndSetSemantics {}, maxLines = 1)
+                    }
                 }
             }
         }
@@ -109,8 +158,11 @@ private class DirectKeyboardField(context: Context) : EditText(context) {
         isSingleLine = true
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        hint = "Tap to type directly into pane"
-        contentDescription = "Direct pane keyboard"
+        alpha = 0f
+        isFocusableInTouchMode = true
+        isClickable = false
+        isLongClickable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
