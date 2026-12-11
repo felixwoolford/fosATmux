@@ -49,13 +49,15 @@ internal fun PaneKeyStrip(
     }
 
     Row(Modifier.fillMaxWidth().height(PANE_KEY_STRIP_HEIGHT).padding(bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        PaneMacros(Modifier.weight(1f), canAct, hasDraft, onDraft, onMacro)
+        horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        OutlinedButton(onClick = { press(PaneKey.ESCAPE) }, enabled = canAct,
+            modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Esc", maxLines = 1) }
+        OutlinedButton(onClick = { press(PaneKey.TAB) }, enabled = canAct,
+            modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Tab", maxLines = 1) }
+        PaneMacros(Modifier.weight(1.3f), canAct, hasDraft, onDraft, onMacro)
         PaneModifierMenu(Modifier.weight(1f), armed, canAct) { armed = it }
         OutlinedButton(onClick = { press(PaneKey.ENTER) }, enabled = canAct,
             modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Enter", maxLines = 1) }
-        OutlinedButton(onClick = { press(PaneKey.ESCAPE) }, enabled = canAct,
-            modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Esc", maxLines = 1) }
         Button(onClick = onSend, enabled = canAct && hasDraft, modifier = Modifier.weight(1f),
             colors = ButtonDefaults.buttonColors(containerColor = tmuxGreen, contentColor = onTmuxGreen),
             contentPadding = keyPadding) { Text("Send", maxLines = 1) }

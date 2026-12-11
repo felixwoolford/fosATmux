@@ -246,7 +246,7 @@ internal class RemoteState(context: Context) {
     }
 
     private fun captureFocused(tmux: Tmux, pane: PaneRef): FocusedPaneSnapshot? = try {
-        FocusedPaneSnapshot(parseTerminalSnapshot(tmux.capture(pane, styled = true, preserveRows = true), preserveRows = true))
+        tmux.captureFocused(pane)
     } catch (_: PaneGone) { null }
 
     suspend fun createSession(version: Int, label: String): CommandFeedback {

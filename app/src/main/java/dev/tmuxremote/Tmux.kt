@@ -113,16 +113,26 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
 
     fun capture(pane: PaneRef, styled: Boolean = false, visibleOnly: Boolean = false, preserveRows: Boolean = false): String {
         val bounds = "-S ${if (visibleOnly) 0 else -160} -t ${quote(pane.target)}"
-        val output = if (styled) {
-            try {
-                // Preserve colored spaces at the right edge of blocks.
-                guarded(pane, "capture-pane -p -e -N $bounds")
-            } catch (e: TmuxError) {
-                if (!e.message.orEmpty().contains("usage: capture-pane")) throw e
-                guarded(pane, "capture-pane -p -e $bounds")
-            }
-        } else guarded(pane, "capture-pane -p $bounds")
+        val output = if (styled) captureStyled(pane, bounds) else guarded(pane, "capture-pane -p $bounds")
         return if (preserveRows) output else output.trimEnd('\r', '\n')
+    }
+
+    fun captureFocused(pane: PaneRef): FocusedPaneSnapshot {
+        val target = quote(pane.target)
+        // Same tmux command queue and SSH round trip as the grid, including fast input refreshes.
+        val output = captureStyled(pane, "-S -160 -t $target", "display-message -p -t $target ${quote(cursorFormat)} ; ")
+        val hasHeader = output.startsWith(cursorPrefix)
+        val rows = parseTerminalSnapshot(if (hasHeader) output.substringAfter('\n', "") else output, preserveRows = true)
+        val cursor = if (hasHeader) PaneCursor.parse(output.substringBefore('\n').removePrefix(cursorPrefix), rows.size) else null
+        return FocusedPaneSnapshot(rows, cursor)
+    }
+
+    private fun captureStyled(pane: PaneRef, bounds: String, prelude: String = ""): String = try {
+        // Preserve colored spaces at the right edge of blocks.
+        guarded(pane, "${prelude}capture-pane -p -e -N $bounds")
+    } catch (e: TmuxError) {
+        if (!e.message.orEmpty().contains("usage: capture-pane")) throw e
+        guarded(pane, "${prelude}capture-pane -p -e $bounds")
     }
 
     fun currentDirectory(pane: PaneRef): String? =
@@ -403,6 +413,8 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         private const val stale = "__TMUX_ANDROID_TARGET_GONE__"
         private const val pasteRefused = "__TMUX_ANDROID_PASTE_REFUSED__"
         private const val clickRefused = "__TMUX_ANDROID_CLICK_REFUSED__"
+        private const val cursorPrefix = "__TMUX_ANDROID_CURSOR__\t"
+        private const val cursorFormat = cursorPrefix + "#{cursor_flag}\t#{cursor_x}\t#{cursor_y}\t#{pane_width}\t#{pane_height}\t#{pane_in_mode}"
         private val listFormat = listOf(
             "#{pid}:#{start_time}", "#{session_id}", "#{session_name}",
             "#{window_id}", "#{window_index}", "#{window_name}", "#{pane_id}",

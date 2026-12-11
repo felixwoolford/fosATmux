@@ -361,6 +361,20 @@ class TmuxTest {
         assertEquals("edit", tmux.capture(pane, styled = true))
     }
 
+    @Test fun focusedOutputCapturesCursorAndGridInOneCommand() {
+        var commands = 0
+        val tmux = Tmux { command ->
+            commands++
+            assertTrue(command.contains("#{cursor_flag}\t#{cursor_x}\t#{cursor_y}"))
+            assertTrue(command.contains("capture-pane -p -e -N -S -160"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_CURSOR__\t1\t6\t2\t80\t3\t0\nhistory\nedit\n\n\n", "")
+        }
+        val snapshot = tmux.captureFocused(PaneRef("100:200", "\$0", "@2", "%1"))
+        assertEquals(listOf("history", "edit", "", ""), snapshot.rows.map { it.text })
+        assertEquals(PaneCursor(6, 0), snapshot.cursor)
+        assertEquals(1, commands)
+    }
+
     @Test fun distinguishesLiteralTypingFromStandaloneKeysAndCombinedSend() {
         val commands = mutableListOf<String>()
         val tmux = Tmux { command ->

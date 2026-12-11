@@ -96,6 +96,7 @@ internal const val MAX_TEXT_SIZE = 22
 private const val DEFAULT_DRAFT_TEXT_SIZE = 8
 private val terminalForeground = Color(0xFFE4E8EE)
 private val terminalBackground = Color(0xFF151A21)
+private val terminalCursorColor = Color(0xFFFFCF71)
 private val waitingForOutput = FocusedPaneSnapshot(listOf(TerminalLine("Waiting for pane output…")))
 
 @Composable
@@ -527,7 +528,13 @@ private fun PaneOutput(
     }
     val display = state.heldOutput ?: output ?: waitingForOutput
     val trim = state.pinnedTrim
-    val lines = remember(display, colors, trim) { display.displayRows(trim).map { it.fromBottom to it.line.annotated(colors) } }
+    val cursor = display.cursor.takeIf { liveGrid != null && state.heldOutput == null }
+    val lines = remember(display, colors, trim, cursor) {
+        display.displayRows(trim).map { row ->
+            val line = row.line.annotated(colors)
+            row.fromBottom to if (row.fromBottom == cursor?.fromBottom) line.withCursorAt(cursor.column) else line
+        }
+    }
     val style = terminalTextStyle(textSize, colors)
     // The closed grip's hit area overlaps the pane, but its visible pill stays below the last line.
     val padding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = if (showGrip) 8.dp else 4.dp)
@@ -619,6 +626,26 @@ internal fun TerminalLine.annotated(colors: Boolean): AnnotatedString {
                 textDecoration = decoration,
             ), start, end)
         }
+    }
+}
+
+private fun AnnotatedString.withCursorAt(column: Int): AnnotatedString {
+    val cell = terminalCursorSpan(text, column) ?: return this
+    val replaceLastSpace = cell.padding == 0 && cell.end == text.length && text.lastOrNull() == ' '
+    return buildAnnotatedString {
+        // Give a cursor beyond the last glyph a drawable cell without inserting a cursor glyph.
+        // A nonbreaking space keeps Android from trimming the highlighted end cell on wrapped rows.
+        if (replaceLastSpace) {
+            append(this@withCursorAt.subSequence(0, cell.start))
+            append('\u00a0')
+        } else {
+            append(this@withCursorAt)
+            if (cell.padding > 0) {
+                append(" ".repeat(cell.padding - 1))
+                append('\u00a0')
+            }
+        }
+        addStyle(SpanStyle(color = terminalBackground, background = terminalCursorColor), cell.start, cell.end)
     }
 }
 

@@ -66,16 +66,19 @@ internal fun paneColumnAt(layout: TextLayoutResult, at: Offset): Int? {
     while (index < hit) {
         val cp = text.codePointAt(index)
         val next = index + Character.charCount(cp)
-        if (next > hit || Character.getType(cp) in nonSpacingTypes) return null
-        column += when {
-            cp in 32..126 -> 1
-            UCharacter.getIntPropertyValue(cp, UProperty.EAST_ASIAN_WIDTH) in wideTypes -> 2
-            UCharacter.hasBinaryProperty(cp, UProperty.EMOJI_PRESENTATION) -> 2
-            else -> 1
-        }
+        if (next > hit) return null
+        column += terminalCellWidth(cp) ?: return null
         index = next
     }
     return column
+}
+
+internal fun terminalCellWidth(cp: Int): Int? = when {
+    cp in 32..126 -> 1
+    Character.getType(cp) in nonSpacingTypes -> null
+    UCharacter.getIntPropertyValue(cp, UProperty.EAST_ASIAN_WIDTH) in wideTypes -> 2
+    UCharacter.hasBinaryProperty(cp, UProperty.EMOJI_PRESENTATION) -> 2
+    else -> 1
 }
 
 private val wideTypes = setOf(UCharacter.EastAsianWidth.WIDE, UCharacter.EastAsianWidth.FULLWIDTH)
