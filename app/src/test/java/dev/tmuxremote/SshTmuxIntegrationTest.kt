@@ -135,6 +135,18 @@ class SshTmuxIntegrationTest {
                     }
                     tmux.manageWindow(pasteProbe, WindowCommand.Close(CloseTarget.SESSION))
 
+                    localTmux(directory, "new-session", "-d", "-s", "mouse probe", "-x", "80", "-y", "24",
+                        "stty raw -echo; printf '\\033[?1002h\\033[?1006hmouse probe ready\\r\\n'; od -An -tx1 -v -N 20; sleep 30")
+                    val mouse = tmux.listPanes().single { it.sessionName == "mouse probe" }
+                    val cell = PaneClick(10, 3, mouse.geometry.width, mouse.geometry.height)
+                    await { tmux.capture(mouse.ref).contains("mouse probe ready") }
+                    assertThrows(TmuxError::class.java) { tmux.click(mouse.ref, cell.copy(width = cell.width + 1)) }
+                    assertThrows(TmuxError::class.java) { tmux.click(probe, cell) }
+                    tmux.click(mouse.ref, cell)
+                    await { tmux.capture(mouse.ref).lineSequence().any { it.trim() == "1b 5b 3c 30 3b 31 31 3b 34 4d 1b 5b 3c 30 3b 31" } &&
+                        tmux.capture(mouse.ref).lineSequence().any { it.trim() == "31 3b 34 6d" } }
+                    tmux.manageWindow(mouse.ref, WindowCommand.Close(CloseTarget.SESSION))
+
                     tmux.newWindow(probe)
                     val created = tmux.listPanes().single { it.ref.session == probe.session && it.ref.window != probe.window }
                     assertEquals("key probe", created.sessionName)

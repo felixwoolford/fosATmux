@@ -23,6 +23,7 @@ internal class RemoteState(context: Context) {
     private val store = HostStore(context.getSharedPreferences("ssh-host", Context.MODE_PRIVATE))
     private var profiles by mutableStateOf(store.load())
     private val lock = Mutex()
+    private val directActions = Mutex()
     private var clientRevision: Int? = null
     private var client: SshClient? = null
     private var identity: SshIdentity? = null
@@ -343,7 +344,14 @@ internal class RemoteState(context: Context) {
         mutate(version, pane, "Key macro sent.", echoInput = true) { it.runKeyMacro(pane, macro) }
 
     suspend fun sendDirect(version: Int, pane: PaneRef, connection: DirectConnection, steps: List<MacroStep>) =
-        mutate(version, pane, null, echoInput = true, direct = connection) { it.sendInputSteps(pane, steps) }
+        directActions.withLock {
+            mutate(version, pane, null, echoInput = true, direct = connection) { it.sendInputSteps(pane, steps) }
+        }
+
+    suspend fun clickPane(version: Int, pane: PaneRef, connection: DirectConnection, click: PaneClick) =
+        directActions.withLock {
+            mutate(version, pane, null, echoInput = true, direct = connection) { it.click(pane, click) }
+        }
 
     private suspend fun mutate(
         version: Int, pane: PaneRef, success: String?, echoInput: Boolean = false,

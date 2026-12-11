@@ -174,6 +174,22 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         guarded(pane, keyCommand(pane, key, modifier))
     }
 
+    fun click(pane: PaneRef, click: PaneClick) {
+        val target = quote(pane.target)
+        // A shell without mouse reporting would interpret these bytes as keyboard input.
+        // Check modes and grid size in tmux, immediately before sending the press and release.
+        val checks = listOf(
+            "mouse_any_flag" to 1, "mouse_sgr_flag" to 1, "pane_in_mode" to 0, "pane_input_off" to 0,
+            "pane_dead" to 0, "pane_width" to click.width, "pane_height" to click.height,
+        ).map { (format, value) -> "#{==:#{$format},$value}" }
+        val allowed = checks.reduce { first, next -> "#{&&:$first,$next}" }
+        val send = quote("send-keys -H -t $target ${click.hexKeys()}")
+        if (guarded(pane, "if-shell -F -t $target ${quote(allowed)} $send 'display-message -p $clickRefused'")
+                .lineSequence().any { it == clickRefused }) {
+            throw TmuxError("Mouse click unavailable in this pane. Use the Direct arrow keys.")
+        }
+    }
+
     fun runKeyMacro(pane: PaneRef, macro: PaneKeyMacro) = sendInputSteps(pane, macro.steps)
 
     fun sendInputSteps(pane: PaneRef, steps: List<MacroStep>) {
@@ -379,6 +395,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         private const val ready = "__TMUX_ANDROID_TARGET_OK__"
         private const val stale = "__TMUX_ANDROID_TARGET_GONE__"
         private const val pasteRefused = "__TMUX_ANDROID_PASTE_REFUSED__"
+        private const val clickRefused = "__TMUX_ANDROID_CLICK_REFUSED__"
         private val listFormat = listOf(
             "#{pid}:#{start_time}", "#{session_id}", "#{session_name}",
             "#{window_id}", "#{window_index}", "#{window_name}", "#{pane_id}",

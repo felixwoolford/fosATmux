@@ -85,6 +85,31 @@ class TmuxTest {
         assertTrue(commands[1].contains("capture-pane -p -e -S -160"))
     }
 
+    @Test fun paneClickMapsLiveRowsToOneBasedSgrCoordinates() {
+        val click = PaneClick.onLiveRow(column = 10, fromBottom = 20, width = 100, height = 24)
+        assertEquals(PaneClick(10, 3, 100, 24), click)
+        assertEquals("1b 5b 3c 30 3b 31 31 3b 34 4d 1b 5b 3c 30 3b 31 31 3b 34 6d", click!!.hexKeys())
+        assertEquals(PaneClick(0, 23, 100, 24), PaneClick.onLiveRow(0, 0, 100, 24))
+        assertEquals(null, PaneClick.onLiveRow(10, 24, 100, 24))
+        assertEquals(null, PaneClick.onLiveRow(100, 0, 100, 24))
+    }
+
+    @Test fun clickGuardsMouseModeAndPaneSizeAtTheTargetAndIsNeverRetried() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val click = PaneClick(10, 3, 100, 24)
+        var commands = 0
+        val tmux = Tmux { command ->
+            commands++
+            assertTrue(command.contains("'if-shell' '-F' '-t' '\$0:@2.%1'"))
+            for (check in listOf("mouse_any_flag},1", "mouse_sgr_flag},1", "pane_in_mode},0", "pane_input_off},0",
+                "pane_dead},0", "pane_width},100", "pane_height},24")) assertTrue(command, command.contains(check))
+            assertTrue(command.contains("send-keys -H -t") && command.contains(click.hexKeys()))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_CLICK_REFUSED__\n", "")
+        }
+        assertThrows(TmuxError::class.java) { tmux.click(pane, click) }
+        assertEquals(1, commands)
+    }
+
     @Test fun windowCaptureStartsAtTheFirstVisibleRow() {
         val pane = PaneRef("100:200", "\$0", "@2", "%1")
         val tmux = Tmux { command ->

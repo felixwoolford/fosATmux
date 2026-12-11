@@ -1,0 +1,84 @@
+package dev.tmuxremote
+
+import android.icu.lang.UCharacter
+import android.icu.lang.UProperty
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
+
+internal data class PaneClick(val column: Int, val row: Int, val width: Int, val height: Int) {
+    init { require(column in 0 until width && row in 0 until height) }
+
+    // tmux passes -H bytes literally. SGR mouse coordinates start at one.
+    fun hexKeys(): String = "\u001b[<0;${column + 1};${row + 1}M\u001b[<0;${column + 1};${row + 1}m"
+        .map { it.code.toString(16).padStart(2, '0') }.joinToString(" ")
+
+    companion object {
+        fun onLiveRow(column: Int, fromBottom: Int, width: Int, height: Int): PaneClick? =
+            if (column in 0 until width && fromBottom in 0 until height) {
+                PaneClick(column, height - 1 - fromBottom, width, height)
+            } else null
+    }
+}
+
+// Observe taps rather than claiming the gesture: scrolling, pinch-to-zoom and text selection keep priority.
+internal fun Modifier.observePaneTap(onTap: (Offset) -> Unit): Modifier = pointerInput(onTap) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+        if (down.isConsumed || (down.type == PointerType.Mouse &&
+                !currentEvent.buttons.isPrimaryPressed)) return@awaitEachGesture
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Final)
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (change.isConsumed || event.changes.any { it.id != down.id && it.pressed } ||
+                change.uptimeMillis - down.uptimeMillis >= viewConfiguration.longPressTimeoutMillis ||
+                (change.position - down.position).getDistance() > viewConfiguration.touchSlop) break
+            if (!change.pressed) {
+                onTap(change.position)
+                break
+            }
+        }
+    }
+}
+
+/** Map the touched glyph back to the original tmux row, even on a wrapped Android line. */
+internal fun paneColumnAt(layout: TextLayoutResult, at: Offset): Int? {
+    val line = layout.getLineForVerticalPosition(at.y)
+    val start = layout.getLineStart(line)
+    val end = layout.getLineEnd(line, visibleEnd = true)
+    // No click on the blank space beyond the displayed glyphs, or on bidirectional text whose
+    // visual order may differ from tmux's. The caller can still open the Direct controls.
+    if (start >= end || at.x < layout.getLineLeft(line) || at.x >= layout.getLineRight(line) ||
+        layout.getParagraphDirection(start) != ResolvedTextDirection.Ltr) return null
+    val nearest = layout.getOffsetForPosition(at).coerceIn(start, end)
+    val hit = if (nearest > start && at.x < layout.getBoundingBox(nearest - 1).right) nearest - 1 else nearest
+    if (hit >= end || layout.getBidiRunDirection(hit) != ResolvedTextDirection.Ltr) return null
+    val text = layout.layoutInput.text.text
+    var index = 0
+    var column = 0
+    while (index < hit) {
+        val cp = text.codePointAt(index)
+        val next = index + Character.charCount(cp)
+        if (next > hit || Character.getType(cp) in nonSpacingTypes) return null
+        column += when {
+            cp in 32..126 -> 1
+            UCharacter.getIntPropertyValue(cp, UProperty.EAST_ASIAN_WIDTH) in wideTypes -> 2
+            UCharacter.hasBinaryProperty(cp, UProperty.EMOJI_PRESENTATION) -> 2
+            else -> 1
+        }
+        index = next
+    }
+    return column
+}
+
+private val wideTypes = setOf(UCharacter.EastAsianWidth.WIDE, UCharacter.EastAsianWidth.FULLWIDTH)
+// A capture is not a grid of cells. Don't guess beyond tabs or combining / joined sequences.
+private val nonSpacingTypes = setOf(Character.CONTROL.toInt(), Character.FORMAT.toInt(),
+    Character.NON_SPACING_MARK.toInt(), Character.COMBINING_SPACING_MARK.toInt(), Character.ENCLOSING_MARK.toInt())

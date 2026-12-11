@@ -76,6 +76,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -142,6 +143,20 @@ internal fun PaneScreen(
     }
     BackHandler(enabled = composing && !remote.busy) {
         if (filesOpen) filesOpen = false else closeComposer()
+    }
+
+    fun tapLivePane(click: PaneClick?) {
+        if (!canAct || outputState.heldOutput != null || (direct && !directKeyboard.ready)) return
+        if (!direct) {
+            keyboard?.hide()
+            focus.clearFocus()
+            openComposer()
+            direct = true
+        }
+        if (click != null) {
+            val connection = remote.directConnection
+            scope.launch { remote.clickPane(revision, ref, connection, click) }
+        }
     }
 
     fun saveOutputTextSize(size: Int) {
@@ -245,7 +260,9 @@ internal fun PaneScreen(
                                 PaneFiles(Modifier.fillMaxSize(), remote.online) { remote.readDirectory(revision, ref, it) }
                             } else {
                                 PaneOutput(Modifier.fillMaxSize().pinchFontSize(textSize, onResize = { textSize = it },
-                                    onFinish = ::saveOutputTextSize), outputState, remote.preview, wrap, textSize, colors, showGrip = !composing)
+                                    onFinish = ::saveOutputTextSize), outputState, remote.preview, wrap, textSize, colors,
+                                    showGrip = !composing, liveGrid = pane?.geometry?.takeIf { remote.online && remote.preview != null },
+                                    onLiveTap = ::tapLivePane)
                             }
                             if (!composing) {
                                 ComposerGrip(Modifier.align(Alignment.BottomCenter), open = false, enabled = !remote.busy, onActivate = ::openComposer)
@@ -447,7 +464,7 @@ private fun rememberPaneOutputState(output: FocusedPaneSnapshot?, paneHeight: In
 @Composable
 private fun PaneOutput(
     modifier: Modifier, state: PaneOutputState, output: FocusedPaneSnapshot?, wrap: Boolean, textSize: Int,
-    colors: Boolean, showGrip: Boolean,
+    colors: Boolean, showGrip: Boolean, liveGrid: PaneGeometry?, onLiveTap: (PaneClick?) -> Unit,
 ) {
     val vertical = state.vertical
     val latestOutput = rememberUpdatedState(output)
@@ -485,9 +502,21 @@ private fun PaneOutput(
                 SelectionContainer(Modifier.width(columnWidth).fillMaxHeight()) {
                     LazyColumn(Modifier.fillMaxSize().nestedScroll(userScroll), state = vertical, reverseLayout = true,
                         verticalArrangement = Arrangement.Bottom, contentPadding = padding) {
-                        items(lines, key = { it.first }) { (_, line) ->
-                            Text(line, style = style, softWrap = wrap,
-                                maxLines = if (wrap) Int.MAX_VALUE else 1)
+                        items(lines, key = { it.first }) { (fromBottom, line) ->
+                            if (liveGrid != null && fromBottom < liveGrid.height && state.heldOutput == null) {
+                                var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+                                val tap by rememberUpdatedState<(Offset) -> Unit> { at ->
+                                    val click = layout?.let { paneColumnAt(it, at) }?.let { column ->
+                                        PaneClick.onLiveRow(column, fromBottom, liveGrid.width, liveGrid.height)
+                                    }
+                                    onLiveTap(click)
+                                }
+                                val observeTap = remember { { at: Offset -> tap(at) } }
+                                Text(line, Modifier.fillMaxWidth().observePaneTap(observeTap), style = style, softWrap = wrap,
+                                    maxLines = if (wrap) Int.MAX_VALUE else 1, onTextLayout = { layout = it })
+                            } else {
+                                Text(line, style = style, softWrap = wrap, maxLines = if (wrap) Int.MAX_VALUE else 1)
+                            }
                         }
                     }
                 }
