@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 internal const val MIN_TEXT_SIZE = 6
 internal const val MAX_TEXT_SIZE = 22
@@ -125,6 +126,13 @@ internal fun PaneScreen(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val directKeyboard = remember { DirectKeyboard() }
+    var showKeyboardAfterTap by remember { mutableStateOf(false) }
+    LaunchedEffect(showKeyboardAfterTap, directKeyboard.ready) {
+        if (showKeyboardAfterTap && directKeyboard.ready) {
+            showKeyboardAfterTap = false
+            directKeyboard.show()
+        }
+    }
     val scope = rememberCoroutineScope()
     val canAct = remote.online && !remote.busy && pane != null && remote.preview != null
     fun openComposer() {
@@ -132,6 +140,8 @@ internal fun PaneScreen(
         composing = true
     }
     fun closeComposer() {
+        showKeyboardAfterTap = false
+        outputState.clearTapAnchor()
         if (composing) {
             keyboard?.hide()
             focus.clearFocus()
@@ -145,14 +155,15 @@ internal fun PaneScreen(
         if (filesOpen) filesOpen = false else closeComposer()
     }
 
-    fun tapLivePane(click: PaneClick?) {
+    fun tapLivePane(anchor: PaneEditAnchor?, click: PaneClick?) {
         if (!canAct || outputState.heldOutput != null || (direct && !directKeyboard.ready)) return
+        anchor?.let(outputState::anchorTap)
         if (!direct) {
-            keyboard?.hide()
             focus.clearFocus()
             openComposer()
             direct = true
         }
+        showKeyboardAfterTap = true
         if (click != null) {
             val connection = remote.directConnection
             scope.launch { remote.clickPane(revision, ref, connection, click) }
@@ -163,6 +174,7 @@ internal fun PaneScreen(
         preferences.edit().putInt("font-size", size).apply()
     }
     fun resizeText(change: Int) {
+        outputState.clearTapAnchor()
         textSize = (textSize + change).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)
         saveOutputTextSize(textSize)
     }
@@ -213,6 +225,7 @@ internal fun PaneScreen(
                     }
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text(if (wrap) "Turn wrapping off" else "Turn wrapping on") }, onClick = {
+                        outputState.clearTapAnchor()
                         wrap = !wrap
                         preferences.edit().putBoolean("wrap", wrap).apply()
                         optionsOpen = false
@@ -259,8 +272,10 @@ internal fun PaneScreen(
                             if (filesOpen) {
                                 PaneFiles(Modifier.fillMaxSize(), remote.online) { remote.readDirectory(revision, ref, it) }
                             } else {
-                                PaneOutput(Modifier.fillMaxSize().pinchFontSize(textSize, onResize = { textSize = it },
-                                    onFinish = ::saveOutputTextSize), outputState, remote.preview, wrap, textSize, colors,
+                                PaneOutput(Modifier.fillMaxSize().pinchFontSize(textSize, onResize = {
+                                    outputState.clearTapAnchor()
+                                    textSize = it
+                                }, onFinish = ::saveOutputTextSize), outputState, remote.preview, wrap, textSize, colors,
                                     showGrip = !composing, liveGrid = pane?.geometry?.takeIf { remote.online && remote.preview != null },
                                     onLiveTap = ::tapLivePane)
                             }
@@ -272,6 +287,8 @@ internal fun PaneScreen(
                             Column(Modifier.fillMaxWidth().background(composerSurface).padding(horizontal = 8.dp)) {
                                 Box(Modifier.fillMaxWidth().height(36.dp)) {
                                     if (!filesOpen) PaneInputMode(Modifier.align(Alignment.CenterStart), direct, !remote.busy, canAct) {
+                                        showKeyboardAfterTap = false
+                                        outputState.clearTapAnchor()
                                         keyboard?.hide()
                                         focus.clearFocus()
                                         direct = it
@@ -390,8 +407,34 @@ private class PaneOutputState(val horizontal: ScrollState) {
         private set
     var savedScroll by mutableStateOf<Pair<Int, Int>?>(null)
         private set
+    var tapAnchor by mutableStateOf<PaneEditAnchor?>(null)
+        private set
+    private var anchorViewportHeight = 0
+
+    fun anchorTap(anchor: PaneEditAnchor) {
+        anchorViewportHeight = vertical.layoutInfo.viewportSize.height
+        tapAnchor = anchor
+    }
+
+    fun clearTapAnchor() { tapAnchor = null }
+
+    fun keepTapVisible(height: Int, paneHeight: Int, output: FocusedPaneSnapshot?) {
+        val anchor = tapAnchor ?: return
+        val previousHeight = anchorViewportHeight
+        anchorViewportHeight = height
+        if (height <= 0 || height >= previousHeight || output == null || anchor.fromBottom >= paneHeight) return
+        val trim = pinnedTrim ?: output.bottomBlankRows
+        if (anchor.fromBottom !in trim until output.rows.size) return
+        val info = vertical.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.key == anchor.fromBottom }
+        val offset = anchor.scrollOffset(height, info.beforeContentPadding, info.afterContentPadding, item?.size, item?.offset)
+            ?: return
+        pinnedTrim = trim
+        vertical.requestScrollToItem(anchor.fromBottom - trim, offset)
+    }
 
     fun saveScroll() {
+        clearTapAnchor()
         savedScroll = if (pinnedTrim == null) 0 to 0 else vertical.firstVisibleItemIndex to vertical.firstVisibleItemScrollOffset
     }
 
@@ -401,12 +444,14 @@ private class PaneOutputState(val horizontal: ScrollState) {
     }
 
     fun followLatest() {
+        clearTapAnchor()
         endPan()
         vertical.requestScrollToItem(0)
     }
 
     fun onUserScroll(output: FocusedPaneSnapshot?) {
         if (savedScroll != null) return
+        clearTapAnchor()
         if (!vertical.canScrollBackward) endPan()
         else if (pinnedTrim == null) pinnedTrim = output?.bottomBlankRows ?: 0
     }
@@ -442,6 +487,10 @@ private fun rememberPaneOutputState(output: FocusedPaneSnapshot?, paneHeight: In
     val latest by rememberUpdatedState(output)
     val liveHeight by rememberUpdatedState(paneHeight)
     LaunchedEffect(state) {
+        snapshotFlow { vertical.layoutInfo.viewportSize.height.takeIf { state.tapAnchor != null } }
+            .collect { height -> if (height != null) state.keepTapVisible(height, liveHeight, latest) }
+    }
+    LaunchedEffect(state) {
         snapshotFlow {
             if (state.savedScroll != null) null else {
                 val firstIndex = vertical.firstVisibleItemIndex
@@ -464,7 +513,7 @@ private fun rememberPaneOutputState(output: FocusedPaneSnapshot?, paneHeight: In
 @Composable
 private fun PaneOutput(
     modifier: Modifier, state: PaneOutputState, output: FocusedPaneSnapshot?, wrap: Boolean, textSize: Int,
-    colors: Boolean, showGrip: Boolean, liveGrid: PaneGeometry?, onLiveTap: (PaneClick?) -> Unit,
+    colors: Boolean, showGrip: Boolean, liveGrid: PaneGeometry?, onLiveTap: (PaneEditAnchor?, PaneClick?) -> Unit,
 ) {
     val vertical = state.vertical
     val latestOutput = rememberUpdatedState(output)
@@ -506,10 +555,18 @@ private fun PaneOutput(
                             if (liveGrid != null && fromBottom < liveGrid.height && state.heldOutput == null) {
                                 var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
                                 val tap by rememberUpdatedState<(Offset) -> Unit> { at ->
-                                    val click = layout?.let { paneColumnAt(it, at) }?.let { column ->
+                                    val textLayout = layout
+                                    val anchor = textLayout?.let {
+                                        val visualLine = it.getLineForVerticalPosition(at.y)
+                                        val top = it.getLineTop(visualLine)
+                                        val bottom = it.getLineBottom(visualLine)
+                                        PaneEditAnchor(fromBottom, it.size.height, ((top + bottom) / 2).roundToInt(),
+                                            (bottom - top).roundToInt())
+                                    }
+                                    val click = textLayout?.let { paneColumnAt(it, at) }?.let { column ->
                                         PaneClick.onLiveRow(column, fromBottom, liveGrid.width, liveGrid.height)
                                     }
-                                    onLiveTap(click)
+                                    onLiveTap(anchor, click)
                                 }
                                 val observeTap = remember { { at: Offset -> tap(at) } }
                                 Text(line, Modifier.fillMaxWidth().observePaneTap(observeTap), style = style, softWrap = wrap,
