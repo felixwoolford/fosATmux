@@ -27,7 +27,7 @@ internal class RemoteState(context: Context) {
     private var client: SshClient? = null
     private var identity: SshIdentity? = null
     private var blocked = false
-    private var refresh = 0
+    private val refresh = RemotePollRequests()
 
     val hosts: List<SavedHost> get() = profiles.hosts
     val activeHost: SavedHost? get() = profiles.active
@@ -84,6 +84,7 @@ internal class RemoteState(context: Context) {
         windowSnapshotKey = null
         actionNote = null
         status = if (next.active == null) "Not connected" else "Connecting…"
+        refresh.wake()
     }
 
     fun setWindowPreview(version: Int, key: String?) {
@@ -95,6 +96,7 @@ internal class RemoteState(context: Context) {
         }
         // Don't poll when away from the window, but keep its last snapshot for an immediate return.
         windowPreviewKey = key
+        refresh.wake()
     }
 
     fun choose(version: Int, pane: PaneRef?): Boolean {
@@ -110,6 +112,7 @@ internal class RemoteState(context: Context) {
         saveProfiles(profiles.select(pane))
         preview = null
         actionNote = null
+        refresh.wake()
     }
 
     private fun saveProfiles(next: HostProfiles) {
@@ -135,6 +138,8 @@ internal class RemoteState(context: Context) {
             publicKey = key.authorizedKey
             var backoff = 2_000L
             var lastRevision = revision
+            var handled = refresh.latest
+            var followUp: PaneEchoTarget? = null
             while (currentCoroutineContext().isActive) {
                 val host = activeHost?.ssh
                 val version = revision
@@ -149,36 +154,31 @@ internal class RemoteState(context: Context) {
                 }
                 val wanted = selected
                 val wantedWindow = windowPreviewKey
-                val readRevision = refresh
+                val request = refresh.latest
+                val fresh = request != handled
+                val echo = if (fresh) request.echo else followUp
+                handled = request
+                followUp = null
                 var wait = 2_000L
                 try {
-                    val (listing, output, window) = remote(host, key, version) { tmux ->
-                        val listing = tmux.listPanes()
-                        val output = if (wanted != null && listing.any { it.ref == wanted }) {
-                            try { parseTerminalSnapshot(tmux.capture(wanted, styled = true)) } catch (_: PaneGone) { null }
-                        } else null
-                        val window = wantedWindow?.let { target ->
-                            try {
-                                loadWindowPreview(target, listing) { pane ->
-                                    parseTerminalSnapshot(tmux.capture(pane, styled = true, visibleOnly = true))
+                    if (echo != null && echo.revision == version && echo.pane == wanted && online) {
+                        // Input is already acknowledged. Read just this pane, not every session.
+                        val output = remote(host, key, version) { tmux -> captureFocused(tmux, echo.pane) }
+                        if (refresh.latest == request && revision == version && selected == echo.pane) {
+                            if (output == null) {
+                                // Let the full poll reconcile a disappearing pane with the listing.
+                                wait = 0
+                            } else {
+                                preview = output
+                                if (fresh) {
+                                    // tmux can acknowledge a key before the shell or TUI draws it.
+                                    followUp = echo
+                                    wait = 150
                                 }
-                            } catch (_: TmuxError) {
-                                WindowPreview.Unavailable("Could not read every pane. Use the layout to open a pane.")
                             }
                         }
-                        Triple(listing, output, window)
-                    }
-                    if (revision == version) {
-                        panes = listing
-                        if (wantedWindow != null && windowPreviewKey == wantedWindow) windowPreview = window
-                        if (selected == wanted && wanted != null) {
-                            if (output == null) {
-                                select(null)
-                                actionNote = "That pane is no longer available. Choose another pane."
-                            } else preview = output
-                        }
-                        online = true
-                        status = if (listing.isEmpty()) "Connected · No tmux sessions" else "Connected"
+                    } else {
+                        pollFull(host, key, version, wanted, wantedWindow)
                     }
                     backoff = 2_000L
                 } catch (e: IOException) {
@@ -198,19 +198,44 @@ internal class RemoteState(context: Context) {
                         }
                     }
                 }
-                // An edited host or new selection should not have to wait for the old backoff.
-                var elapsed = 0L
-                while (elapsed < wait && revision == version && selected == wanted && windowPreviewKey == wantedWindow &&
-                    refresh == readRevision) {
-                    delay(250)
-                    elapsed += 250
-                }
+                refresh.waitForNext(request, wait)
             }
         } finally {
             online = false
             withContext(NonCancellable) { closeClient() }
         }
     }
+
+    private suspend fun pollFull(host: SshHost, key: SshIdentity, version: Int, wanted: PaneRef?, wantedWindow: String?) {
+        val (listing, output, window) = remote(host, key, version) { tmux ->
+            val listing = tmux.listPanes()
+            val output = if (wanted != null && listing.any { it.ref == wanted }) captureFocused(tmux, wanted) else null
+            val window = wantedWindow?.let { target ->
+                try {
+                    loadWindowPreview(target, listing) { pane ->
+                        parseTerminalSnapshot(tmux.capture(pane, styled = true, visibleOnly = true))
+                    }
+                } catch (_: TmuxError) {
+                    WindowPreview.Unavailable("Could not read every pane. Use the layout to open a pane.")
+                }
+            }
+            Triple(listing, output, window)
+        }
+        if (revision != version) return
+        panes = listing
+        if (wantedWindow != null && windowPreviewKey == wantedWindow) windowPreview = window
+        if (selected == wanted && wanted != null) {
+            if (output == null) {
+                select(null)
+                actionNote = "That pane is no longer available. Choose another pane."
+            } else preview = output
+        }
+        online = true
+        status = if (listing.isEmpty()) "Connected · No tmux sessions" else "Connected"
+    }
+
+    private fun captureFocused(tmux: Tmux, pane: PaneRef): List<TerminalLine>? =
+        try { parseTerminalSnapshot(tmux.capture(pane, styled = true)) } catch (_: PaneGone) { null }
 
     suspend fun createSession(version: Int, label: String): CommandFeedback {
         val host = activeHost?.ssh ?: return CommandFeedback("No host selected.", failed = true)
@@ -232,7 +257,7 @@ internal class RemoteState(context: Context) {
         } catch (e: IllegalArgumentException) {
             CommandFeedback(e.message ?: "Invalid session name.", failed = true)
         } finally {
-            refresh++
+            refresh.wake()
             busy = false
         }
     }
@@ -265,7 +290,7 @@ internal class RemoteState(context: Context) {
         } catch (e: IllegalArgumentException) {
             CommandFeedback(e.message ?: "Invalid command.", failed = true)
         } finally {
-            refresh++
+            refresh.wake()
             busy = false
         }
         return feedback
@@ -296,17 +321,19 @@ internal class RemoteState(context: Context) {
         mutate(version, pane, "Pane split.") { it.split(pane, sideBySide) }
 
     suspend fun send(version: Int, pane: PaneRef, text: String, appendEnter: Boolean) =
-        mutate(version, pane, if (appendEnter) "Input sent." else "Text typed.") { it.send(pane, text, appendEnter) }
+        mutate(version, pane, if (appendEnter) "Input sent." else "Text typed.", echoInput = true) { it.send(pane, text, appendEnter) }
 
     suspend fun press(version: Int, pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null): Boolean {
         val label = modifier?.let { "${it.label}+${key.label}" } ?: key.label
-        return mutate(version, pane, "$label sent.") { it.press(pane, key, modifier) }
+        return mutate(version, pane, "$label sent.", echoInput = true) { it.press(pane, key, modifier) }
     }
 
     suspend fun runKeyMacro(version: Int, pane: PaneRef, macro: PaneKeyMacro) =
-        mutate(version, pane, "Key macro sent.") { it.runKeyMacro(pane, macro) }
+        mutate(version, pane, "Key macro sent.", echoInput = true) { it.runKeyMacro(pane, macro) }
 
-    private suspend fun mutate(version: Int, pane: PaneRef, success: String, operation: (Tmux) -> Unit): Boolean {
+    private suspend fun mutate(
+        version: Int, pane: PaneRef, success: String, echoInput: Boolean = false, operation: (Tmux) -> Unit,
+    ): Boolean {
         val host = activeHost?.ssh ?: return false
         val key = identity ?: return false
         // A callback rendered for a previous host must never run against the new one.
@@ -316,6 +343,7 @@ internal class RemoteState(context: Context) {
         try {
             remote(host, key, version, operation)
             actionNote = success
+            refresh.wake(if (echoInput) PaneEchoTarget(version, pane) else null)
             return true
         } catch (e: IOException) {
             actionNote = when (e) {
