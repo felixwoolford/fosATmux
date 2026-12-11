@@ -74,8 +74,13 @@ internal class SshClient(private val host: SshHost, private val identity: SshIde
         return next
     }
 
-    fun execute(command: String): CommandResult {
-        val active = connect()
+    fun execute(command: String): CommandResult = execute(connect(), command)
+
+    // Queued direct keystrokes belong to the current connection, never a newly opened one.
+    fun executeConnected(command: String): CommandResult =
+        execute(session?.takeIf { it.isConnected } ?: throw SshDisconnected(), command)
+
+    private fun execute(active: Session, command: String): CommandResult {
         var channel: ChannelExec? = null
         try {
             channel = active.openChannel("exec") as ChannelExec

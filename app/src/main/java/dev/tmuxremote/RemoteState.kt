@@ -55,6 +55,16 @@ internal class RemoteState(context: Context) {
         private set
     var busy by mutableStateOf(false)
         private set
+    var directConnection by mutableStateOf(DirectConnection())
+        private set
+
+    private fun markOffline() {
+        if (online) {
+            directConnection.invalidate()
+            directConnection = DirectConnection()
+        }
+        online = false
+    }
 
     fun saveHost(id: String?, newHost: SshHost) {
         if (!busy) changeConnection(profiles.save(id, newHost))
@@ -76,7 +86,7 @@ internal class RemoteState(context: Context) {
         saveProfiles(next)
         revision++
         blocked = false
-        online = false
+        markOffline()
         panes = emptyList()
         preview = null
         windowPreviewKey = null
@@ -183,7 +193,7 @@ internal class RemoteState(context: Context) {
                     backoff = 2_000L
                 } catch (e: IOException) {
                     if (revision == version) {
-                        online = false
+                        markOffline()
                         status = when (e) {
                             is SshDisconnected -> "Reconnecting…"
                             is LoginRejected, is HostKeyRejected, is NoCompatibleHostKey -> {
@@ -201,7 +211,7 @@ internal class RemoteState(context: Context) {
                 refresh.waitForNext(request, wait)
             }
         } finally {
-            online = false
+            markOffline()
             withContext(NonCancellable) { closeClient() }
         }
     }
@@ -249,7 +259,7 @@ internal class RemoteState(context: Context) {
             val created = remote(host, key, version) { tmux -> tmux.newSession(label) }
             CommandFeedback(if (created.isBlank()) "Session created." else "Created session $created.")
         } catch (_: SshDisconnected) {
-            online = false
+            markOffline()
             status = "Reconnecting…"
             CommandFeedback("Creation not confirmed. Check the session list before trying again.", failed = true)
         } catch (e: IOException) {
@@ -282,7 +292,7 @@ internal class RemoteState(context: Context) {
             val visible = parseTerminalSnapshot(text.take(limit)).joinToString("\n") { it.text }
             CommandFeedback(visible + if (text.length > limit) "\n… Output truncated." else "")
         } catch (e: SshDisconnected) {
-            online = false
+            markOffline()
             status = "Reconnecting…"
             CommandFeedback("Command not confirmed. Check the window before trying again. Nothing will be resent automatically.", failed = true)
         } catch (e: IOException) {
@@ -331,24 +341,32 @@ internal class RemoteState(context: Context) {
     suspend fun runKeyMacro(version: Int, pane: PaneRef, macro: PaneKeyMacro) =
         mutate(version, pane, "Key macro sent.", echoInput = true) { it.runKeyMacro(pane, macro) }
 
+    suspend fun sendDirect(version: Int, pane: PaneRef, connection: DirectConnection, steps: List<MacroStep>) =
+        mutate(version, pane, null, echoInput = true, direct = connection) { it.sendInputSteps(pane, steps) }
+
     private suspend fun mutate(
-        version: Int, pane: PaneRef, success: String, echoInput: Boolean = false, operation: (Tmux) -> Unit,
+        version: Int, pane: PaneRef, success: String?, echoInput: Boolean = false,
+        direct: DirectConnection? = null, operation: (Tmux) -> Unit,
     ): Boolean {
         val host = activeHost?.ssh ?: return false
         val key = identity ?: return false
         // A callback rendered for a previous host must never run against the new one.
-        if (version != revision || pane != selected || !online || busy || preview == null) return false
+        if (version != revision || pane != selected || !online || busy || preview == null || direct?.valid == false) return false
         busy = true
         actionNote = null
         try {
-            remote(host, key, version, operation)
+            if (direct == null) remote(host, key, version, operation)
+            else withClient(host, key, version) { ssh ->
+                if (!direct.valid) throw SshDisconnected()
+                operation(Tmux(ssh::executeConnected))
+            }
             actionNote = success
             refresh.wake(if (echoInput) PaneEchoTarget(version, pane) else null)
             return true
         } catch (e: IOException) {
             actionNote = when (e) {
                 is SshDisconnected -> {
-                    online = false
+                    markOffline()
                     status = "Reconnecting…"
                     "Action not confirmed. Check the pane before retrying. Nothing will be resent automatically."
                 }

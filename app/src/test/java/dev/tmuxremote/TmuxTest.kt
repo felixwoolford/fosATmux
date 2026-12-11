@@ -292,6 +292,22 @@ class TmuxTest {
             "send-keys -t $target Enter ; send-keys -t $target C-Enter"))
     }
 
+    @Test fun directTextAndBackspaceAreGuardedAndDispatchedInOrder() {
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { command ->
+            commands += command
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        tmux.sendInputSteps(pane, listOf(MacroStep.Type(" "), MacroStep.Key(PaneKey.BACKSPACE), MacroStep.Key(PaneKey.LEFT)))
+        val target = "'\\''\$0:@2.%1'\\''"
+        assertTrue(commands.single().contains("send-keys -t $target -l -- '\\'' '\\'' ; send-keys -t $target BSpace ; send-keys -t $target Left"))
+        assertThrows(IllegalArgumentException::class.java) {
+            tmux.sendInputSteps(pane, listOf(MacroStep.Type("not\na key")))
+        }
+        assertEquals(1, commands.size)
+    }
+
     @Test fun staleKeyMacroDoesNotRetryAgainstAnotherPane() {
         var calls = 0
         val tmux = Tmux { calls++; CommandResult(0, "__TMUX_ANDROID_TARGET_GONE__\n", "") }

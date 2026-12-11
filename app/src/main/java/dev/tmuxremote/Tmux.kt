@@ -57,6 +57,15 @@ internal enum class PaneKey(val tmuxName: String, val label: String) {
     ESCAPE("Escape", "Esc"),
     ENTER("Enter", "Enter"),
     CTRL_ENTER("C-Enter", "Ctrl+Enter"),
+    BACKSPACE("BSpace", "Backspace"),
+    DELETE("DC", "Delete"),
+    LEFT("Left", "Left"),
+    RIGHT("Right", "Right"),
+    UP("Up", "Up"),
+    DOWN("Down", "Down"),
+    TAB("Tab", "Tab"),
+    HOME("Home", "Home"),
+    END("End", "End"),
 }
 
 internal enum class PaneModifier(val prefix: String, val label: String) {
@@ -165,8 +174,13 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         guarded(pane, keyCommand(pane, key, modifier))
     }
 
-    fun runKeyMacro(pane: PaneRef, macro: PaneKeyMacro) {
-        val operation = macro.steps.joinToString(" ; ") { step ->
+    fun runKeyMacro(pane: PaneRef, macro: PaneKeyMacro) = sendInputSteps(pane, macro.steps)
+
+    fun sendInputSteps(pane: PaneRef, steps: List<MacroStep>) {
+        require(steps.isNotEmpty() && steps.size <= 16 && steps.all {
+            it !is MacroStep.Type || (it.text.isNotEmpty() && it.text.length <= MAX_PANE_DRAFT_LENGTH && it.text.none(Char::isISOControl))
+        }) { "Invalid pane input. Use Draft for multiline text." }
+        val operation = steps.joinToString(" ; ") { step ->
             when (step) {
                 is MacroStep.Type -> literalKeyCommand(pane, step.text)
                 is MacroStep.Key -> keyCommand(pane, step.key, step.modifier)

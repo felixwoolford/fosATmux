@@ -111,6 +111,7 @@ internal fun PaneScreen(
     var keysOpen by remember { mutableStateOf(false) }
     var composing by rememberSaveable { mutableStateOf(false) }
     var filesOpen by remember { mutableStateOf(false) }
+    var direct by remember { mutableStateOf(false) }
     var reply by rememberSaveable { mutableStateOf("") }
     val outputState = rememberPaneOutputState(remote.preview)
     LaunchedEffect(filesOpen) {
@@ -131,6 +132,7 @@ internal fun PaneScreen(
             composing = false
         }
         filesOpen = false
+        direct = false
         keysOpen = false
     }
     BackHandler(enabled = composing && !remote.busy) {
@@ -247,33 +249,45 @@ internal fun PaneScreen(
                         if (composing) {
                             Column(Modifier.fillMaxWidth().background(composerSurface).padding(horizontal = 8.dp)) {
                                 Box(Modifier.fillMaxWidth().height(36.dp)) {
+                                    if (!filesOpen) PaneInputMode(Modifier.align(Alignment.CenterStart), direct, !remote.busy, canAct) {
+                                        keyboard?.hide()
+                                        focus.clearFocus()
+                                        direct = it
+                                    }
                                     ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
                                     TextButton(onClick = {
                                         keyboard?.hide()
                                         focus.clearFocus()
                                         if (!filesOpen) outputState.saveScroll()
+                                        direct = false
                                         filesOpen = !filesOpen
                                     }, modifier = Modifier.align(Alignment.CenterEnd).height(36.dp), enabled = filesOpen || canAct,
                                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                                         Text(if (filesOpen) "Pane" else "Files", maxLines = 1)
                                     }
                                 }
-                                VerbatimTextInput {
-                                    OutlinedTextField(reply, { reply = normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH) },
-                                        Modifier.fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
-                                            onResize = { draftTextSize = it }, onFinish = { preferences.edit().putInt("draft-font-size", it).apply() }),
-                                        minLines = 1, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
-                                            fontSize = draftTextSize.sp, lineHeight = (draftTextSize + 4).sp), label = { Text("Reply to pane") },
-                                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
-                                            autoCorrectEnabled = false, imeAction = ImeAction.None))
-                                }
-                                key(filesOpen) {
-                                    PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
-                                        onSend = ::typeReply, onKey = { input, modifier ->
-                                            scope.launch { remote.press(revision, ref, input, modifier) }
-                                        }, onMacro = { macro ->
-                                            scope.launch { remote.runKeyMacro(revision, ref, macro) }
-                                        })
+                                if (direct) {
+                                    DirectPaneInput(remote.online && pane != null && remote.preview != null, remote.directConnection) { connection, steps ->
+                                        remote.sendDirect(revision, ref, connection, steps)
+                                    }
+                                } else {
+                                    VerbatimTextInput {
+                                        OutlinedTextField(reply, { reply = normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH) },
+                                            Modifier.fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
+                                                onResize = { draftTextSize = it }, onFinish = { preferences.edit().putInt("draft-font-size", it).apply() }),
+                                            minLines = 1, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
+                                                fontSize = draftTextSize.sp, lineHeight = (draftTextSize + 4).sp), label = { Text("Reply to pane") },
+                                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None,
+                                                autoCorrectEnabled = false, imeAction = ImeAction.None))
+                                    }
+                                    key(filesOpen) {
+                                        PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
+                                            onSend = ::typeReply, onKey = { input, modifier ->
+                                                scope.launch { remote.press(revision, ref, input, modifier) }
+                                            }, onMacro = { macro ->
+                                                scope.launch { remote.runKeyMacro(revision, ref, macro) }
+                                            })
+                                    }
                                 }
                             }
                         }
@@ -284,6 +298,19 @@ internal fun PaneScreen(
                         .background(composerSurface))
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun PaneInputMode(modifier: Modifier, direct: Boolean, enabled: Boolean, canAct: Boolean, change: (Boolean) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        TextButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.height(36.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (direct) "Direct ▾" else "Draft ▾", maxLines = 1) }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("Draft (tap Send)") }, onClick = { expanded = false; change(false) })
+            DropdownMenuItem(text = { Text("Direct (send keys live)") }, enabled = canAct, onClick = { expanded = false; change(true) })
         }
     }
 }
