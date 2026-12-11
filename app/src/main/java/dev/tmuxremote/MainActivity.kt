@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,8 +69,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             TmuxRemoteTheme {
                 RemoteScreen(remote, sessionBrowser) { key ->
-                    getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("tmux Remote public key", key))
+                    val label = getString(R.string.ssh_public_key_clipboard_label, getString(R.string.app_name))
+                    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, key))
                 }
             }
         }
@@ -149,7 +150,7 @@ private fun RemoteScreen(remote: RemoteState, sessionBrowser: SessionBrowserStat
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                Text(if (browsing) active?.label.orEmpty() else "tmux Remote", Modifier.weight(1f),
+                Text(if (browsing) active?.label.orEmpty() else stringResource(R.string.app_name), Modifier.weight(1f),
                     style = if (browsing) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
                     color = if (browsing) tmuxGreen else MaterialTheme.colorScheme.onBackground,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)

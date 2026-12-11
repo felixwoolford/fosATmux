@@ -12,7 +12,7 @@ Elsewhere, use JDK 17, the checked-in Gradle wrapper, and the [Android SDK comma
 
 ## Trying SSH
 
-1. On the phone, connect Tailscale and open **tmux Remote**. Copy its public key and add it to `~/.ssh/authorized_keys` for the host user who owns the tmux sessions.
+1. On the phone, connect Tailscale and open **fosATmux**. Copy its public key and add it to `~/.ssh/authorized_keys` for the host user who owns the tmux sessions.
 2. On the host, run `ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub -E sha256` via a trusted connection. Paste just the `SHA256:…` fingerprint into the app along with the host name, SSH user, and port. The prototype expects an ECDSA host key.
 3. Open a pane. Switch between Wi-Fi and cellular, then check that the same pane comes back without resending input.
 

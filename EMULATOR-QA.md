@@ -1,4 +1,4 @@
-# Test tmux Remote from the emulator host
+# Test fosATmux from the emulator host
 
 Run the **Android emulator in one terminal/window** and the **coding agent in another on the same machine**, outside the development container. Keep the emulator running. The agent can operate the app through ADB; it doesn't need access to a physical phone, your tailnet, or your personal SSH keys for this test.
 

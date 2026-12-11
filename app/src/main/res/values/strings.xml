@@ -1,3 +1,4 @@
 <resources>
-    <string name="app_name">tmux Remote</string>
+    <string name="app_name">fosATmux</string>
+    <string name="ssh_public_key_clipboard_label">%1$s public key</string>
 </resources>
