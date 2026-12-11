@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Long-eared bat app icon</title>
+  <desc id="desc">A long-eared bat with spread wings and tiny fangs, in charcoal and warm gold.</desc>
+  <defs>
+    <linearGradient id="parchment" x1="0" y1="0" x2="0.85" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#FBEDBE"/>
+      <stop offset="1" stop-color="#DCA959"/>
+    </linearGradient>
+    <linearGradient id="ear" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#AF8561"/>
+      <stop offset="1" stop-color="#68504A"/>
+    </linearGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#F5DA90"/>
+      <stop offset="1" stop-color="#C79757"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#parchment)" d="M0 0h512v512H0z"/>
+  <circle cx="256" cy="252" r="173" fill="#FFF0C6" opacity=".46"/>
+
+  <!-- Wings and scalloped membranes -->
+  <path fill="#302724" d="M256 311C188 318 114 283 57 244c-5-4-12 0-11 7 7 56 25 96 55 131 29-13 66-9 91 15h128c25-24 62-28 91-15 30-35 48-75 55-131 1-7-6-11-11-7-57 39-131 74-199 67Z"/>
+  <g id="wing" fill="#745849">
+    <path d="M64 266c33 62 84 85 125 78-42-21-86-47-125-78Z"/>
+    <path d="M73 300c11 29 21 49 34 65 25-8 49-6 70 3l14-17c-43 11-88-10-118-51Z"/>
+  </g>
+  <use href="#wing" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#wing" transform="translate(512 0) scale(-1 1)"/>
+
+  <!-- Oversized ears keep the silhouette recognizable at small sizes. -->
+  <path fill="#302724" d="M209 319c-38-2-89-39-110-97-20-55-16-115 4-155 10-21 24-28 41-19 39 20 82 95 106 183 2 8 4 15 6 21 2-6 4-13 6-21 24-88 67-163 106-183 17-9 31-2 41 19 20 40 24 100 4 155-21 58-72 95-110 97Z"/>
+  <g id="inner-ear">
+    <path fill="url(#ear)" d="M139 66c34 22 72 90 92 170 4 16 1 38-9 56-44-4-85-39-104-89-16-43-15-94 1-128 6-13 10-15 20-9Z"/>
+    <path fill="#302724" d="M202 286c-33-16-53-54-52-111 0-7 1-18 3-23 3-7 9-6 13 0 24 33 35 81 36 134Z"/>
+    <path fill="#DAB283" d="M190 270c-18-18-27-47-27-96 16 27 25 59 27 96Z"/>
+  </g>
+  <use href="#inner-ear" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#inner-ear" transform="translate(512 0) scale(-1 1)"/>
+
+  <!-- Golden ruff -->
+  <path fill="url(#fur)" stroke="#302724" stroke-width="13" stroke-linejoin="round" d="M194 329c-25 9-44 38-50 69l14-3-2 24 18-5 9 19 15-6c16 19 37 30 58 35 21-5 42-16 58-35l15 6 9-19 18 5-2-24 14 3c-6-31-25-60-50-69Z"/>
+  <path fill="#A3724C" opacity=".6" d="M189 369c3 29 35 53 67 66 32-13 64-37 67-66l-29 18h-76Z"/>
+
+  <!-- Face -->
+  <path fill="#40332E" stroke="#302724" stroke-width="9" d="M256 245c22-1 42 6 56 21 12 12 16 24 17 38 2 12 13 20 13 30 0 17-21 31-42 39-13 20-28 30-44 30s-31-10-44-30c-21-8-42-22-42-39 0-10 11-18 13-30 1-14 5-26 17-38 14-15 34-22 56-21Z"/>
+  <path fill="#665047" d="M254 326c-19-17-51-16-75 9 5 12 21 23 38 29l39 3 39-3c17-6 33-17 38-29-24-25-56-26-75-9Z"/>
+  <g fill="#231C1C">
+    <circle cx="216" cy="298" r="15"/>
+    <circle cx="296" cy="298" r="15"/>
+    <path d="M256 323c-10-8-21-2-21 6 0 5 5 9 11 10-3-5-1-9 3-8l7 5 7-5c4-1 6 3 3 8 6-1 11-5 11-10 0-8-11-14-21-6Z"/>
+  </g>
+  <g fill="#FFF0C6">
+    <circle cx="214" cy="295" r="7"/>
+    <circle cx="294" cy="295" r="7"/>
+  </g>
+  <path fill="#341D24" d="M216 355c2-7 22-12 40-12s38 5 40 12c2 8-17 34-40 34s-42-26-40-34Z"/>
+  <path fill="#A0474E" d="M235 378c5-7 13-9 21-5 8-4 16-2 21 5-6 5-14 8-21 8s-15-3-21-8Z"/>
+  <path fill="#FFF0C6" d="M226 350c4-2 9-3 14-4l-3 15c-.3 2-2 2-3 .5Zm60 0c-4-2-9-3-14-4l3 15c.3 2 2 2 3 .5Z"/>
+</svg>

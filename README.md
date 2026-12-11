@@ -1,6 +1,9 @@
 # fosATmux
 
-**Free and Open Source Android Tmux** lets you browse and interact with remote tmux sessions over standard SSH on Tailscale. The goal is a solid tmux client and a framework you can adapt to the way you work with panes.
+**Free and Open Source Android Tmux** provides Android devices with a stable interaction framework for remote tmux sessions running on Linux over standard SSH via Tailscale. No app-specific host-side installations are required. 
+
+
+The ultimate goal is a completely free tmux client for Android with an API for custom input systems that users can create for their specific needs. Right now it provides the first part of that and the latter part is in progress.
 
 ## Build
 
