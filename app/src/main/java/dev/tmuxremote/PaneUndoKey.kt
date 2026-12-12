@@ -18,6 +18,13 @@ internal class PaneUndoKey private constructor(val label: String, val tmuxName: 
     }
 }
 
+internal enum class PaneUndoPreset(val title: String, val shortcut: String) {
+    CLAUDE("Claude", "Ctrl+_"),
+    PI("Pi", "Ctrl+-"),
+    VIM("Vim", "u"),
+    CLI("Terminal CLI", "Ctrl+_"),
+}
+
 // This name is interpolated into a tmux format comparison, not a shell command.
 internal fun canTrackUndoProgram(name: String) = undoProgram.matches(name)
 private val undoProgram = Regex("[A-Za-z0-9_.+\\-]{1,96}")
