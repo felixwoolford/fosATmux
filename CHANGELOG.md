@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.1
+
 - Tap the composer’s mode button to switch directly between Draft and Direct.
 - Pane output defaults to no wrapping; saved preferences still apply.
 - Set or change the remote Undo shortcut from the withdrawal dialog.
