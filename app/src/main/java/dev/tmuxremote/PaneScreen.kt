@@ -210,7 +210,7 @@ internal fun PaneScreen(
                         Text("${remote.activeHost?.label.orEmpty()} · ${remote.status}", style = MaterialTheme.typography.bodySmall)
                         if (remote.liveRefreshEnabled) {
                             Text(when (remote.liveRefreshBackend) {
-                                PaneRefreshBackend.DETACHED -> "Live refresh active · not attached"
+                                PaneRefreshBackend.DETACHED -> "Live refresh active"
                                 PaneRefreshBackend.CONTROL -> "Live refresh active · control mode attached"
                                 null -> "Live refresh enabled · using polling"
                             }, style = MaterialTheme.typography.bodySmall)
