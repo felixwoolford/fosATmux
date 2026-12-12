@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Tap the composer’s mode button to switch directly between Draft and Direct.
+- Pane output defaults to no wrapping; saved preferences still apply.
+- Set or change the remote Undo shortcut from the withdrawal dialog.
+
 ## 0.2.0
 
 - Renamed the app to TmuxPeeker. Existing installs keep their saved hosts and SSH key.

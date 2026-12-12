@@ -114,7 +114,7 @@ internal fun PaneScreen(
     val title = pane?.let { "${it.sessionName} / ${it.windowName} / ${it.title}" } ?: "Restoring pane…"
     val context = LocalContext.current
     val preferences = remember(context) { context.getSharedPreferences("pane-view", Context.MODE_PRIVATE) }
-    var wrap by remember { mutableStateOf(preferences.getBoolean("wrap", true)) }
+    var wrap by remember { mutableStateOf(preferences.getBoolean("wrap", false)) }
     var colors by remember { mutableStateOf(preferences.getBoolean("terminal-colors", true)) }
     var textSize by remember { mutableIntStateOf(preferences.getInt("font-size", 14).coerceIn(MIN_TEXT_SIZE, MAX_TEXT_SIZE)) }
     var draftTextSize by remember {
@@ -136,8 +136,8 @@ internal fun PaneScreen(
         mutableStateOf(undoSetting?.let { preferences.getBoolean("$it/group-send", groupDraftSendByDefault(undoProgram)) } ?: false)
     }
     var editUndoKey by remember(undoSetting) { mutableStateOf(false) }
-    var confirmWithdraw by remember(undoSetting) { mutableStateOf<SentPaneDraft?>(null) }
     val lastSend = remote.lastSentDraft?.takeIf { it.pane == ref && it.program == undoProgram }
+    var showWithdraw by remember(undoSetting, lastSend) { mutableStateOf(false) }
     val outputState = rememberPaneOutputState(remote.preview, pane?.geometry?.height ?: Int.MAX_VALUE)
     LaunchedEffect(filesOpen) {
         if (!filesOpen) outputState.restoreScroll()
@@ -215,8 +215,8 @@ internal fun PaneScreen(
         scope.launch { if (remote.sendDraft(revision, ref, text, groupedProgram) && reply == text) updateDraft("") }
     }
     fun requestWithdraw() {
-        if (!canAct || filesOpen || direct || reply.isNotEmpty()) return
-        lastSend?.let { if (undoKey == null) editUndoKey = true else confirmWithdraw = it }
+        if (!canAct || filesOpen || direct || reply.isNotEmpty() || lastSend == null) return
+        showWithdraw = true
     }
     val pressKey: (PaneKey) -> Unit = { key -> scope.launch { remote.press(revision, ref, key) } }
 
@@ -228,16 +228,15 @@ internal fun PaneScreen(
             editUndoKey = false
         }
     }
-    val withdraw = confirmWithdraw
     val shortcut = undoKey
-    if (withdraw != null && shortcut != null) {
-        val dismiss = { confirmWithdraw = null }
-        WithdrawDraftDialog(shortcut, canAct && lastSend === withdraw && reply.isEmpty(), dismiss) {
-            dismiss()
-            scope.launch {
-                if (reply.isEmpty() && remote.lastSentDraft === withdraw && !remote.busy && remote.online) {
-                    updateDraft(withdraw.text)
-                    remote.withdrawDraft(revision, withdraw, shortcut)
+    if (showWithdraw && !editUndoKey && lastSend != null) {
+        WithdrawDraftDialog(shortcut, canAct && reply.isEmpty(), dismiss = { showWithdraw = false },
+            editKey = { editUndoKey = true }) {
+            showWithdraw = false
+            if (shortcut != null) scope.launch {
+                if (reply.isEmpty() && remote.lastSentDraft === lastSend && !remote.busy && remote.online) {
+                    updateDraft(lastSend.text)
+                    remote.withdrawDraft(revision, lastSend, shortcut)
                 }
             }
         }
@@ -365,12 +364,16 @@ internal fun PaneScreen(
                         if (composing) {
                             Column(Modifier.fillMaxWidth().background(composerSurface).padding(horizontal = 8.dp)) {
                                 Box(Modifier.fillMaxWidth().height(36.dp)) {
-                                    if (!filesOpen) PaneInputMode(Modifier.align(Alignment.CenterStart), direct, !remote.busy, canAct) {
-                                        if (it != direct) {
+                                    if (!filesOpen) {
+                                        TextButton(onClick = {
                                             outputState.clearTapAnchor()
                                             focus.clearFocus()
-                                            direct = it
-                                        } else if (it) directKeyboard.show()
+                                            direct = !direct
+                                        }, enabled = !remote.busy && (direct || canAct),
+                                            modifier = Modifier.align(Alignment.CenterStart).height(36.dp),
+                                            contentPadding = PaddingValues(horizontal = 8.dp)) {
+                                            Text(if (direct) "Direct" else "Draft", maxLines = 1)
+                                        }
                                     }
                                     ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy,
                                         touchWidth = 56.dp, onActivate = ::closeComposer)
@@ -445,19 +448,6 @@ internal fun PaneScreen(
                         .background(composerSurface))
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun PaneInputMode(modifier: Modifier, direct: Boolean, enabled: Boolean, canAct: Boolean, change: (Boolean) -> Unit) {
-    var expanded by remember { mutableStateOf(false) }
-    Box(modifier) {
-        TextButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.height(36.dp),
-            contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (direct) "Direct ▾" else "Draft ▾", maxLines = 1) }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            DropdownMenuItem(text = { Text("Draft (tap Send)") }, onClick = { expanded = false; change(false) })
-            DropdownMenuItem(text = { Text("Direct (send keys live)") }, enabled = canAct, onClick = { expanded = false; change(true) })
         }
     }
 }

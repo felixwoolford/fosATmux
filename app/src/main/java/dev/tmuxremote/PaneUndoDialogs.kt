@@ -74,11 +74,21 @@ internal fun PaneUndoKeyDialog(
 }
 
 @Composable
-internal fun WithdrawDraftDialog(key: PaneUndoKey, enabled: Boolean, dismiss: () -> Unit, withdraw: () -> Unit) {
+internal fun WithdrawDraftDialog(
+    key: PaneUndoKey?, enabled: Boolean, dismiss: () -> Unit, editKey: () -> Unit, withdraw: () -> Unit,
+) {
+    val actionPadding = PaddingValues(horizontal = 6.dp)
     AlertDialog(onDismissRequest = dismiss, title = { Text("Withdraw last send?") }, text = {
-        Text("This restores your draft and sends ${key.label} to the pane. " +
-            if (key.vimInsertUndo) "Only continue in Vim Insert mode if this Send is the whole edit block. Check the pane before sending again."
-            else "Only continue if the sent text is still the last unsent edit. Check the pane before sending again.")
-    }, confirmButton = { TextButton(onClick = withdraw, enabled = enabled) { Text("Withdraw") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+        Text(if (key == null) "Set the editor's Undo key before withdrawing this send."
+            else "This restores your draft and sends ${key.label} to the pane. " +
+                if (key.vimInsertUndo) "Only continue in Vim Insert mode if this Send is the whole edit block. Check the pane before sending again."
+                else "Only continue if the sent text is still the last unsent edit. Check the pane before sending again.")
+    }, confirmButton = {
+        TextButton(onClick = withdraw, enabled = enabled && key != null, contentPadding = actionPadding) { Text("Withdraw") }
+    }, dismissButton = {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = editKey, contentPadding = actionPadding) { Text(if (key == null) "Set key" else "Change key") }
+            TextButton(onClick = dismiss, contentPadding = actionPadding) { Text("Cancel") }
+        }
+    })
 }
