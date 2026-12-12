@@ -45,28 +45,42 @@ import androidx.compose.ui.viewinterop.AndroidView
 
 internal class DirectKeyboard {
     private var view by mutableStateOf<EditText?>(null)
+    private var showRequested = false
     val ready: Boolean get() = view != null
 
     fun attach(editor: EditText) { view = editor }
 
     fun detach(editor: EditText) {
         if (view !== editor) return
+        showRequested = false
         if (editor.hasFocus()) hide()
         view = null
     }
 
     fun show() {
         val editor = view ?: return
-        if (!editor.requestFocus()) return
+        showRequested = true
+        onWindowFocused(editor)
+    }
+
+    // The mode menu has its own window. Defer the request until the editor's window regains focus.
+    fun onWindowFocused(editor: EditText) {
+        if (view !== editor || !showRequested) return
+        fun canShow() = view === editor && showRequested && editor.isAttachedToWindow && editor.hasWindowFocus()
         editor.post {
-            if (view === editor && editor.isFocused && editor.isAttachedToWindow) {
-                editor.context.getSystemService(InputMethodManager::class.java)
-                    ?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+            if (!canShow() || !editor.requestFocus()) return@post
+            editor.post {
+                if (canShow() && editor.isFocused) {
+                    showRequested = false
+                    editor.context.getSystemService(InputMethodManager::class.java)
+                        ?.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT)
+                }
             }
         }
     }
 
     fun hide() {
+        showRequested = false
         val editor = view ?: return
         editor.context.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(editor.windowToken, 0)
     }
@@ -97,6 +111,10 @@ internal fun DirectPaneInput(
     var armedModifier by remember(queue) { mutableStateOf<PaneModifier?>(null) }
     val send by rememberUpdatedState(dispatch)
     DisposableEffect(queue) { onDispose { queue.discard() } }
+    // Show on entry or explicit resume, not on every update while Direct is open.
+    LaunchedEffect(active, keyboard.ready) {
+        if (active && keyboard.ready) keyboard.show()
+    }
     LaunchedEffect(queue, active) {
         if (!active) {
             queue.discard()
@@ -135,7 +153,7 @@ internal fun DirectPaneInput(
     } else {
         Box(Modifier.fillMaxWidth().height(PANE_KEY_STRIP_HEIGHT)) {
             // Keep a real, focusable IME target without taking a row away from the pane.
-            AndroidView(factory = { DirectKeyboardField(it).also(keyboard::attach) }, modifier = Modifier.size(1.dp),
+            AndroidView(factory = { DirectKeyboardField(it, keyboard::onWindowFocused).also(keyboard::attach) }, modifier = Modifier.size(1.dp),
                 onRelease = keyboard::detach, update = { field ->
                     field.onInput = ::offer
                     field.onUnsupported = { message = "Use Draft for multiline or long pasted text." }
@@ -170,7 +188,7 @@ private val directArrows = listOf(
 )
 
 /** Only committed text goes to the pane. The native edit buffer holds any IME pre-edit text. */
-private class DirectKeyboardField(context: Context) : EditText(context) {
+private class DirectKeyboardField(context: Context, private val onWindowFocused: (EditText) -> Unit) : EditText(context) {
     var onInput: (MacroStep) -> Unit = {}
     var onUnsupported: () -> Unit = {}
 
@@ -183,6 +201,11 @@ private class DirectKeyboardField(context: Context) : EditText(context) {
         isClickable = false
         isLongClickable = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) onWindowFocused(this)
     }
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {

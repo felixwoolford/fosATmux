@@ -128,13 +128,6 @@ internal fun PaneScreen(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val directKeyboard = remember { DirectKeyboard() }
-    var showKeyboardAfterTap by remember { mutableStateOf(false) }
-    LaunchedEffect(showKeyboardAfterTap, directKeyboard.ready) {
-        if (showKeyboardAfterTap && directKeyboard.ready) {
-            showKeyboardAfterTap = false
-            directKeyboard.show()
-        }
-    }
     val scope = rememberCoroutineScope()
     val canAct = remote.online && !remote.busy && pane != null && remote.preview != null
     fun openComposer() {
@@ -142,7 +135,6 @@ internal fun PaneScreen(
         composing = true
     }
     fun closeComposer() {
-        showKeyboardAfterTap = false
         outputState.clearTapAnchor()
         if (composing) {
             keyboard?.hide()
@@ -160,12 +152,11 @@ internal fun PaneScreen(
     fun tapLivePane(anchor: PaneEditAnchor?, click: PaneMouseCell?) {
         if (!canAct || outputState.heldOutput != null || (direct && !directKeyboard.ready)) return
         anchor?.let(outputState::anchorTap)
-        if (!direct) {
+        if (direct) directKeyboard.show() else {
             focus.clearFocus()
             openComposer()
             direct = true
         }
-        showKeyboardAfterTap = true
         if (click != null) {
             val connection = remote.directConnection
             scope.launch { remote.clickPane(revision, ref, connection, click) }
@@ -312,11 +303,12 @@ internal fun PaneScreen(
                             Column(Modifier.fillMaxWidth().background(composerSurface).padding(horizontal = 8.dp)) {
                                 Box(Modifier.fillMaxWidth().height(36.dp)) {
                                     if (!filesOpen) PaneInputMode(Modifier.align(Alignment.CenterStart), direct, !remote.busy, canAct) {
-                                        showKeyboardAfterTap = false
-                                        outputState.clearTapAnchor()
-                                        keyboard?.hide()
-                                        focus.clearFocus()
-                                        direct = it
+                                        if (it != direct) {
+                                            outputState.clearTapAnchor()
+                                            if (!it) keyboard?.hide()
+                                            focus.clearFocus()
+                                            direct = it
+                                        } else if (it) directKeyboard.show()
                                     }
                                     ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
                                     Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
