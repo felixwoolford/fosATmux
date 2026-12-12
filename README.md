@@ -1,12 +1,12 @@
 # TmuxPeeker
 
-**Lightweight, second-class remote Tmux client for Android**. It lets you check in on tmux sessions running on your Linux machine from your phone, over standard SSH via Tailscale. Your real work stays on your desktop; No app-specific host-side installation is required, so long as you're already using Tailscale for your networking.
+**Lightweight, second-class remote Tmux client for Android**. It lets you check in on tmux sessions running on your Linux machine from your phone, over standard SSH via Tailscale. No app-specific host-side installation is required.
 
 The design philosophy is that you probably don't want to do a whole day's work from your phone, so let's not even try. Instead we want to be able to check in and make small inputs without any second-order disruptions to the session.
 
 ## The phone defers to the host
 
-TmuxPeeker is deliberately a second-class citizen. The tmux session belongs to your desktop, and the app is built to look in on it without getting in the way.
+TmuxPeeker is deliberately a second-class citizen. The tmux session belongs to your desktop, and the app is built to check in on it without getting in the way.
 
 ### Safe
 
@@ -14,12 +14,12 @@ The app checks that the pane accepts bracketed paste or mouse input before sendi
 
 - **No replay.** Typing isn't queued while you're disconnected, and input whose outcome is unclear is never retried. After reconnecting, the app shows the same pane, and input meant for a pane that has closed is never sent to another.
 - **No unsafe fallbacks.** Multiline drafts are sent as bracketed paste only when tmux reports the pane accepts it. Mouse clicks and scrolling are sent only when the program has turned on SGR mouse reporting. tmux checks this just before sending; otherwise nothing is sent and your draft stays where it was.
-- **Draft or Direct.** In Draft mode, **Send** transfers your text without pressing **Enter**. In Direct mode, keys go straight to the pane as you type.
+- **Draft or Direct.** In Draft mode, you compose an entire multiline input on the client side before sending it to the host. In Direct mode, keys go straight to the pane as you type.
 
 ### Lightweight
 
-- **Nothing on the host but SSH and tmux.** No companion service, relay or account. Connections use public-key SSH over Tailscale with a pinned host key.
-- **Snapshots, not a terminal.** The app reads what tmux shows in each pane and renders it. It doesn't run a terminal emulator or keep a stream open.
+- **Nothing on the host** Connections use public-key SSH over Tailscale with a pinned host key.
+- **Pane snapshots rather than a terminal emulator.** The app reads what tmux shows in each pane and renders it. It doesn't run a terminal emulator or keep a stream open.
 - **Foreground only.** The app polls while it's open and stops when you leave. Nothing runs in the background.
 
 ### Deferring to the host
