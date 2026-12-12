@@ -1,4 +1,4 @@
-# TmuxPeeker
+# TmuxPeek
 
 **Lightweight, second-class remote Tmux client for Android**. It lets you check in on tmux sessions running on your Linux machine from your phone, over standard SSH via Tailscale. No app-specific host-side installation is required.
 
@@ -6,7 +6,7 @@ The design philosophy is that you probably don't want to do a whole day's work f
 
 ## The phone defers to the host
 
-TmuxPeeker is deliberately a second-class citizen. The tmux session belongs to your desktop, and the app is built to check in on it without getting in the way.
+TmuxPeek is deliberately a second-class citizen. The tmux session belongs to your desktop, and the app is built to check in on it without getting in the way.
 
 ### Safe
 
