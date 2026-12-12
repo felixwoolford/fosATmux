@@ -19,6 +19,10 @@ class PaneUndoKeyTest {
         })
     }
 
+    @Test fun onlyTerminalCliEnablesGroupedSendByDefault() {
+        assertEquals(listOf(PaneUndoPreset.CLI), PaneUndoPreset.entries.filter { it.groupSend })
+    }
+
     @Test fun rejectsUnrecognisedSequencesSubmitKeysAndTmuxSyntax() {
         listOf("", "Ctrl+Enter", "Esc u", "Ctrl+O U", "Ctrl+O u x", "u;", "Ctrl+u\nAlt+u", "Alt+Ctrl+u", "U", "send-keys C-u").forEach {
             assertNull(PaneUndoKey.parse(it))

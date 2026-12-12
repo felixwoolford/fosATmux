@@ -25,11 +25,11 @@ internal class PaneUndoKey private constructor(val label: String, val tmuxKeys: 
     }
 }
 
-internal enum class PaneUndoPreset(val title: String, val shortcut: String) {
+internal enum class PaneUndoPreset(val title: String, val shortcut: String, val groupSend: Boolean = false) {
     CLAUDE("Claude", "Ctrl+_"),
     PI("Pi", "Ctrl+-"),
     VIM("Vim", PaneUndoKey.VIM_INSERT_UNDO),
-    CLI("Terminal CLI", "Ctrl+_"),
+    CLI("Terminal CLI", "Ctrl+_", groupSend = true),
 }
 
 // This name is interpolated into a tmux format comparison, not a shell command.

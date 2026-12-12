@@ -100,6 +100,7 @@ internal sealed interface WindowCommand {
 }
 
 internal data class CommandFeedback(val text: String, val failed: Boolean = false)
+internal data class DraftDispatch(val program: String?, val typedWithoutUndo: Boolean = false)
 
 internal class Tmux(private val execute: (String) -> CommandResult) {
     fun listPanes(): List<Pane> {
@@ -149,35 +150,50 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         sendText(pane, text, appendEnter, reportProgram = false)
     }
 
-    fun sendDraft(pane: PaneRef, text: String): String? = sendText(pane, text, appendEnter = false, reportProgram = true)
+    fun sendDraft(pane: PaneRef, text: String, groupedProgram: String? = null): DraftDispatch {
+        val output = sendText(pane, text, appendEnter = false, reportProgram = true, groupedProgram = groupedProgram)
+        return if (output.trimEnd('\n') == typedFallback) DraftDispatch(null, typedWithoutUndo = true)
+        else DraftDispatch(output.lineSequence().firstOrNull()?.takeIf(::canTrackUndoProgram))
+    }
 
-    private fun sendText(pane: PaneRef, text: String, appendEnter: Boolean, reportProgram: Boolean): String? {
+    private fun sendText(
+        pane: PaneRef, text: String, appendEnter: Boolean, reportProgram: Boolean, groupedProgram: String? = null,
+    ): String {
         val draft = normalizePaneDraft(text)
         require(draft.isNotBlank() && draft.length <= MAX_PANE_DRAFT_LENGTH &&
             draft.none { it.isISOControl() && it != '\n' && it != '\t' }) {
             "Enter text without control keys (up to $MAX_PANE_DRAFT_LENGTH characters)."
         }
         val report = if (reportProgram) "display-message -p -t ${quote(pane.target)} '#{pane_current_command}' ; " else ""
-        val output = if (draft.any { it == '\n' || it == '\t' }) {
+        val needsPaste = draft.any { it == '\n' || it == '\t' }
+        return if (needsPaste || groupedProgram != null) {
             require(!appendEnter) { "Paste the draft without a submit key first." }
-            pasteDraft(pane, draft, report)
+            pasteDraft(pane, draft, report, groupedProgram, allowTypedFallback = !needsPaste)
         } else {
             val type = literalKeyCommand(pane, draft)
             guarded(pane, report + if (appendEnter) "$type ; ${keyCommand(pane, PaneKey.ENTER)}" else type)
         }
-        return if (reportProgram) output.lineSequence().firstOrNull()?.takeIf(::canTrackUndoProgram) else null
     }
 
-    private fun pasteDraft(pane: PaneRef, draft: String, report: String): String {
+    private fun pasteDraft(
+        pane: PaneRef, draft: String, report: String, program: String?, allowTypedFallback: Boolean,
+    ): String {
         val buffer = "tmux-remote-${UUID.randomUUID()}"
         val target = quote(pane.target)
         // Check after loading, in the server queue immediately before the paste. Never fall back
         // to raw newlines: a shell could take them as Enter instead of inserting a draft.
-        val readyToPaste = "#{&&:#{==:#{bracket_paste_flag},1},#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_input_off},0}}}"
-        val paste = quote(report + "paste-buffer -p -r -d -b $buffer -t $target")
-        val refuse = quote("delete-buffer -b $buffer ; display-message -p $pasteRefused")
+        val acceptsInput = acceptsDraftInput(program)
+        val readyToPaste = "#{&&:#{==:#{bracket_paste_flag},1},$acceptsInput}"
+        val paste = report + "paste-buffer -p -r -d -b $buffer -t $target"
+        val delete = "delete-buffer -b $buffer"
+        val refuse = "$delete ; display-message -p $pasteRefused"
+        val otherwise = if (allowTypedFallback) {
+            // Only single-line text can use literal keys, and only if the same program can still accept input.
+            val fallback = "$delete ; ${literalKeyCommand(pane, draft)} ; display-message -p $typedFallback"
+            "if-shell -F -t $target ${quote(acceptsInput)} ${quote(fallback)} ${quote(refuse)}"
+        } else refuse
         val output = try {
-            guarded(pane, "load-buffer -b $buffer - ; if-shell -F -t $target ${quote(readyToPaste)} $paste $refuse",
+            guarded(pane, "load-buffer -b $buffer - ; if-shell -F -t $target ${quote(readyToPaste)} ${quote(paste)} ${quote(otherwise)}",
                 input = draft, appendInputNewline = false)
         } catch (e: IOException) {
             // Best effort for errors such as the pane disappearing after load-buffer. Never retry the paste.
@@ -185,15 +201,22 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
             throw e
         }
         if (output.lineSequence().any { it == pasteRefused }) {
-            throw TmuxError("This pane isn't accepting bracketed paste. Nothing was sent; your draft is still here.")
+            throw TmuxError("The pane changed or isn't accepting this paste. Nothing was sent; your draft is still here.")
         }
         return output
     }
 
+    private fun acceptsDraftInput(program: String?): String {
+        val flags = listOf("pane_in_mode" to "0", "pane_input_off" to "0", "pane_dead" to "0")
+        val checks = if (program == null) flags else {
+            require(canTrackUndoProgram(program))
+            flags + ("pane_current_command" to program)
+        }
+        return checks.map { (format, value) -> "#{==:#{$format},$value}" }.reduce { left, right -> "#{&&:$left,$right}" }
+    }
+
     fun withdrawDraft(pane: PaneRef, program: String, key: PaneUndoKey) {
-        require(canTrackUndoProgram(program))
-        val allowed = listOf("pane_current_command" to program, "pane_in_mode" to "0", "pane_input_off" to "0", "pane_dead" to "0")
-            .map { (format, value) -> "#{==:#{$format},$value}" }.reduce { left, right -> "#{&&:$left,$right}" }
+        val allowed = acceptsDraftInput(program)
         val undo = quote(namedKeyCommand(pane, key.tmuxKeys.joinToString(" ")))
         if (guarded(pane, "if-shell -F -t ${quote(pane.target)} ${quote(allowed)} $undo 'display-message -p $undoRefused'")
                 .lineSequence().any { it == undoRefused }) {
@@ -439,6 +462,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         private const val ready = "__TMUX_ANDROID_TARGET_OK__"
         private const val stale = "__TMUX_ANDROID_TARGET_GONE__"
         private const val pasteRefused = "__TMUX_ANDROID_PASTE_REFUSED__"
+        private const val typedFallback = "__TMUX_ANDROID_TYPED_WITHOUT_UNDO__"
         private const val mouseRefused = "__TMUX_ANDROID_MOUSE_REFUSED__"
         private const val undoRefused = "__TMUX_ANDROID_UNDO_REFUSED__"
         private const val cursorPrefix = "__TMUX_ANDROID_CURSOR__\t"

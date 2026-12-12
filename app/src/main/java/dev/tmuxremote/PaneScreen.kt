@@ -128,6 +128,9 @@ internal fun PaneScreen(
     var undoKey by remember(undoSetting) {
         mutableStateOf(undoSetting?.let { preferences.getString(it, null)?.let(PaneUndoKey::parse) })
     }
+    var groupDraftSend by remember(undoSetting) {
+        mutableStateOf(undoSetting?.let { preferences.getBoolean("$it/group-send", false) } ?: false)
+    }
     var editUndoKey by remember(undoSetting) { mutableStateOf(false) }
     var confirmWithdraw by remember(undoSetting) { mutableStateOf<SentPaneDraft?>(null) }
     val lastSend = remote.lastSentDraft?.takeIf { it.pane == ref && it.program == undoProgram }
@@ -204,7 +207,8 @@ internal fun PaneScreen(
     }
     fun typeReply() {
         val text = reply
-        scope.launch { if (remote.sendDraft(revision, ref, text) && reply == text) updateDraft("") }
+        val groupedProgram = undoProgram.takeIf { groupDraftSend }
+        scope.launch { if (remote.sendDraft(revision, ref, text, groupedProgram) && reply == text) updateDraft("") }
     }
     fun requestWithdraw() {
         if (!canAct || filesOpen || direct || reply.isNotEmpty()) return
@@ -213,9 +217,10 @@ internal fun PaneScreen(
     val pressKey: (PaneKey) -> Unit = { key -> scope.launch { remote.press(revision, ref, key) } }
 
     if (editUndoKey && undoProgram != null && undoSetting != null) {
-        PaneUndoKeyDialog(undoProgram, undoKey, { editUndoKey = false }) { key ->
+        PaneUndoKeyDialog(undoProgram, undoKey, groupDraftSend, { editUndoKey = false }) { key, grouped ->
             undoKey = key
-            preferences.edit().putString(undoSetting, key?.label).apply()
+            groupDraftSend = grouped
+            preferences.edit().putString(undoSetting, key?.label).putBoolean("$undoSetting/group-send", grouped).apply()
             editUndoKey = false
         }
     }

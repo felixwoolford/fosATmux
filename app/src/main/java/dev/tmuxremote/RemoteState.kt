@@ -466,12 +466,15 @@ internal class RemoteState(context: Context) {
     suspend fun split(version: Int, pane: PaneRef, sideBySide: Boolean) =
         mutate(version, pane, "Pane split.") { it.split(pane, sideBySide) }
 
-    suspend fun sendDraft(version: Int, pane: PaneRef, text: String): Boolean {
+    suspend fun sendDraft(version: Int, pane: PaneRef, text: String, groupedProgram: String? = null): Boolean {
         val connection = directConnection
-        var program: String? = null
-        val sent = mutate(version, pane, null, echoInput = true) { program = it.sendDraft(pane, text) }
+        var dispatch: DraftDispatch? = null
+        val sent = mutate(version, pane, null, echoInput = true) { dispatch = it.sendDraft(pane, text, groupedProgram) }
         if (sent && version == revision && pane == selected && online && connection === directConnection) {
-            lastSentDraft = program?.let { SentPaneDraft(pane, it, text) }
+            lastSentDraft = dispatch?.program?.let { SentPaneDraft(pane, it, text) }
+            if (dispatch?.typedWithoutUndo == true) {
+                actionNote = "Bracketed paste unavailable. Sent as typing; Undo is unavailable for this send."
+            }
         }
         return sent
     }

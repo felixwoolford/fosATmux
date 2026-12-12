@@ -312,12 +312,42 @@ class TmuxTest {
             commands += wire
             CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\nzsh\n", "")
         }
-        assertEquals("zsh", tmux.sendDraft(pane, "one line"))
-        assertEquals("zsh", tmux.sendDraft(pane, "two\nlines"))
+        assertEquals(DraftDispatch("zsh"), tmux.sendDraft(pane, "one line"))
+        assertEquals(DraftDispatch("zsh"), tmux.sendDraft(pane, "two\nlines"))
         assertTrue(commands[0].indexOf("pane_current_command") in 0 until commands[0].indexOf("send-keys"))
         assertFalse(commands[0].contains("Enter"))
         assertTrue(commands[1].indexOf("bracket_paste_flag") < commands[1].indexOf("pane_current_command"))
         assertTrue(commands[1].indexOf("pane_current_command") < commands[1].indexOf("paste-buffer"))
+    }
+
+    @Test fun groupedSingleLineDraftPrefersPasteAndDoesNotOfferUndoAfterTypingFallback() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val ok = "__TMUX_ANDROID_TARGET_OK__\n"
+        val stdout = ArrayDeque(listOf(ok + "zsh\n", ok + "__TMUX_ANDROID_TYPED_WITHOUT_UNDO__\n",
+            ok + "__TMUX_ANDROID_PASTE_REFUSED__\n"))
+        val tmux = Tmux { command ->
+            assertTrue(command.startsWith("printf '%s' 'long one line' |"))
+            assertTrue(command.contains("bracket_paste_flag") && command.contains("paste-buffer -p -r -d"))
+            assertEquals(2, Regex(Regex.escape("#{==:#{pane_current_command},zsh}")).findAll(command).count())
+            assertEquals(1, Regex("send-keys").findAll(command).count())
+            assertFalse(command.contains("Enter"))
+            CommandResult(0, stdout.removeFirst(), "")
+        }
+        assertEquals(DraftDispatch("zsh"), tmux.sendDraft(pane, "long one line", groupedProgram = "zsh"))
+        assertEquals(DraftDispatch(null, typedWithoutUndo = true), tmux.sendDraft(pane, "long one line", groupedProgram = "zsh"))
+        assertThrows(TmuxError::class.java) { tmux.sendDraft(pane, "long one line", groupedProgram = "zsh") }
+        assertThrows(IllegalArgumentException::class.java) { tmux.sendDraft(pane, "long one line", groupedProgram = "zsh,#{}") }
+    }
+
+    @Test fun groupedMultilineNeverFallsBackToRawKeys() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val tmux = Tmux { command ->
+            assertTrue(command.contains("#{==:#{pane_current_command},bash}"))
+            assertTrue(command.contains("paste-buffer -p -r -d"))
+            assertFalse(command.contains("send-keys") || command.contains("TYPED_WITHOUT_UNDO"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_PASTE_REFUSED__\n", "")
+        }
+        assertThrows(TmuxError::class.java) { tmux.sendDraft(pane, "one\ntwo", groupedProgram = "bash") }
     }
 
     @Test fun withdrawSendsOneKeyOnlyForTheSameProgramAndAcceptingPane() {
