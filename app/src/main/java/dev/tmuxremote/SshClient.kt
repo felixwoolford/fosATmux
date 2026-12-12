@@ -11,6 +11,7 @@ import com.jcraft.jsch.SftpException
 import com.jcraft.jsch.UserInfo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.Base64
@@ -112,6 +113,17 @@ internal class SshClient(private val host: SshHost, private val identity: SshIde
         }
     }
 
+    /** Allocate on the already-pinned session, without opening or replacing that transport. */
+    fun paneEventChannel(pane: PaneRef): SshPaneEventChannel {
+        val active = session?.takeIf { it.isConnected } ?: throw SshDisconnected()
+        val channel = try {
+            active.openChannel("exec") as ChannelExec
+        } catch (e: JSchException) {
+            throw IOException("Could not open a pane event channel.", e)
+        }
+        return SshPaneEventChannel(channel, pane)
+    }
+
     fun listDirectory(path: String?): DirectoryListing {
         val active = connect()
         var channel: ChannelSftp? = null
@@ -159,6 +171,29 @@ internal class SshClient(private val host: SshHost, private val identity: SshIde
         session?.disconnect()
         session = null
     }
+}
+
+/** Separate channel: neither its lifetime nor its failure closes the command transport. */
+internal class SshPaneEventChannel(private val channel: ChannelExec, private val pane: PaneRef) : AutoCloseable {
+    fun start(): TmuxPaneEvents {
+        channel.setCommand(paneEventsCommand(pane))
+        channel.setPty(false)
+        // Drain stdout through a pipe; discard diagnostics rather than retaining remote output.
+        channel.setErrStream(object : OutputStream() {
+            override fun write(value: Int) = Unit
+            override fun write(bytes: ByteArray, offset: Int, length: Int) = Unit
+        })
+        val input: InputStream = channel.inputStream
+        val output = channel.outputStream
+        try {
+            channel.connect(3_000)
+        } catch (e: JSchException) {
+            throw IOException("Could not start tmux pane events.", e)
+        }
+        return TmuxPaneEvents(input, output, pane)
+    }
+
+    override fun close() = channel.disconnect()
 }
 
 private class PinnedHostKey(private val expected: String) : HostKeyRepository {

@@ -41,6 +41,7 @@ internal class TwoFingerMotion(private val slop: Float) {
     private var horizontal = 0f
     private var vertical = 0f
     private var spread = 0f
+    private var wheelStarted = false
     var action: TwoFingerAction? = null
         private set
     var zoom = 1f
@@ -61,9 +62,18 @@ internal class TwoFingerMotion(private val slop: Float) {
         }
     }
 
-    fun wheelSteps(step: Float): Int {
-        if (action != TwoFingerAction.WHEEL || abs(vertical) < slop) return 0
-        return vertical.sign.toInt() * (abs(vertical) / step).roundToInt().coerceIn(1, MAX_WHEEL_STEPS)
+    fun takeWheelSteps(step: Float): Int {
+        if (action != TwoFingerAction.WHEEL) return 0
+        val distance = abs(vertical)
+        val whole = (distance / step).toInt()
+        // The first step responds as soon as we recognise the swipe. Keep any partial travel
+        // for the next move, without rounding it into extra ticks or sending it on release.
+        val count = if (!wheelStarted && distance >= slop) whole.coerceAtLeast(1) else whole
+        if (count == 0) return 0
+        val direction = vertical.sign.toInt()
+        vertical = if (count > MAX_WHEEL_STEPS) 0f else (distance - count * step).coerceAtLeast(0f) * direction
+        wheelStarted = true
+        return direction * count.coerceAtMost(MAX_WHEEL_STEPS)
     }
 }
 
@@ -74,12 +84,12 @@ internal fun Modifier.pinchFontSize(size: Int, onResize: (Int) -> Unit, onFinish
 @Composable
 internal fun Modifier.paneTwoFingerGestures(
     size: Int, onResize: (Int) -> Unit, onFinish: (Int) -> Unit,
-    wheelConnection: DirectConnection? = null, onWheel: ((Offset, Int) -> Unit)? = null,
+    wheelConnection: DirectConnection? = null, onStartWheel: ((Offset) -> PaneWheelGesture?)? = null,
 ): Modifier {
     val currentSize by rememberUpdatedState(size)
     val resize by rememberUpdatedState(onResize)
     val finish by rememberUpdatedState(onFinish)
-    val wheel by rememberUpdatedState(onWheel)
+    val startWheel by rememberUpdatedState(onStartWheel)
     return pointerInput(wheelConnection) {
         awaitEachGesture {
             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -89,6 +99,9 @@ internal fun Modifier.paneTwoFingerGestures(
             var claimed = false
             var fingersLifted = false
             var wheelCancelled = false
+            var wheel: PaneWheelGesture? = null
+            var releasedNormally = false
+            val distancePerStep = 28.dp.toPx()
             try {
                 do {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -96,8 +109,11 @@ internal fun Modifier.paneTwoFingerGestures(
                     val released = event.changes.any { it.changedToUp() }
                     if (pressed.size >= 2) {
                         claimed = true
-                        if (pressed.size != 2 || fingersLifted) wheelCancelled = true
-                        if (start == null && wheelConnection?.valid == true && wheel != null &&
+                        if ((pressed.size != 2 || fingersLifted) && !wheelCancelled) {
+                            wheelCancelled = true
+                            wheel?.discard()
+                        }
+                        if (start == null && wheelConnection?.valid == true && startWheel != null &&
                             pressed.size == 2 && pressed.all { it.type == PointerType.Touch }) {
                             start = (pressed[0].position + pressed[1].position) / 2f
                             motion = TwoFingerMotion(viewConfiguration.touchSlop)
@@ -112,20 +128,27 @@ internal fun Modifier.paneTwoFingerGestures(
                             val delta = event.calculatePan()
                             val spread = event.calculateCentroidSize() - event.calculateCentroidSize(useCurrent = false)
                             intent.move(delta.x, delta.y, spread, zoom)
-                            if (intent.action == TwoFingerAction.PINCH) {
-                                val scale = pinch ?: FontPinch(currentSize).also { pinch = it }
-                                scale.resize(if (wasPending) intent.zoom else zoom)?.let(resize)
+                            when (intent.action) {
+                                TwoFingerAction.PINCH -> {
+                                    val scale = pinch ?: FontPinch(currentSize).also { pinch = it }
+                                    scale.resize(if (wasPending) intent.zoom else zoom)?.let(resize)
+                                }
+                                TwoFingerAction.WHEEL -> if (wheelConnection?.valid == true) {
+                                    if (wasPending) wheel = start?.let { startWheel?.invoke(it) }
+                                    val steps = intent.takeWheelSteps(distancePerStep)
+                                    if (steps != 0) wheel?.move(steps)
+                                }
+                                null -> Unit
                             }
                         }
                     } else if (claimed) fingersLifted = true
                     // Don't turn the tail of a multi-touch gesture into a local swipe or tap.
                     if (claimed) event.changes.forEach { it.consume() }
-                    if (pressed.isEmpty() && released && !wheelCancelled && wheelConnection?.valid == true) {
-                        val steps = motion?.wheelSteps(28.dp.toPx()) ?: 0
-                        if (steps != 0) start?.let { wheel?.invoke(it, steps) }
-                    }
+                    if (pressed.isEmpty()) releasedNormally = released
                 } while (pressed.isNotEmpty())
             } finally {
+                if (releasedNormally && !wheelCancelled && wheelConnection?.valid == true) wheel?.finish()
+                else wheel?.discard()
                 pinch?.let { if (it.size != it.initialSize) finish(it.size) }
             }
         }

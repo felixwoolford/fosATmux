@@ -208,6 +208,10 @@ internal fun PaneScreen(
                     Column(Modifier.width(240.dp).padding(horizontal = 12.dp, vertical = 8.dp)) {
                         Text(title, style = MaterialTheme.typography.titleSmall)
                         Text("${remote.activeHost?.label.orEmpty()} · ${remote.status}", style = MaterialTheme.typography.bodySmall)
+                        if (remote.liveRefreshEnabled) {
+                            Text(if (remote.liveRefreshActive) "Live refresh active" else "Live refresh enabled · using polling",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                     }
                     DropdownMenuItem(text = { Text("Hosts") }, enabled = !remote.busy, onClick = {
                         optionsOpen = false
@@ -225,6 +229,11 @@ internal fun PaneScreen(
                         })
                     }
                     HorizontalDivider()
+                    DropdownMenuItem(text = { Text(if (remote.liveRefreshEnabled) "Disable live refresh" else "Enable live refresh") },
+                        enabled = remote.activeHost != null, onClick = {
+                            remote.setLiveRefresh(!remote.liveRefreshEnabled)
+                            optionsOpen = false
+                        })
                     DropdownMenuItem(text = { Text(if (wrap) "Turn wrapping off" else "Turn wrapping on") }, onClick = {
                         outputState.clearTapAnchor()
                         wrap = !wrap
@@ -280,9 +289,7 @@ internal fun PaneScreen(
                                         textSize = it
                                     }, onFinishResize = ::saveOutputTextSize, wheelConnection = remote.directConnection,
                                     onWheel = { connection, cell, steps ->
-                                        if (canAct && !remote.busy && outputState.heldOutput == null) {
-                                            scope.launch { remote.scrollPane(revision, ref, connection, cell, steps) }
-                                        }
+                                        outputState.heldOutput == null && remote.scrollPane(revision, ref, connection, cell, steps)
                                     })
                             }
                             if (!composing) {
@@ -521,7 +528,7 @@ private fun PaneOutput(
     modifier: Modifier, state: PaneOutputState, output: FocusedPaneSnapshot?, wrap: Boolean, textSize: Int,
     colors: Boolean, showGrip: Boolean, liveGrid: PaneGeometry?, onLiveTap: (PaneEditAnchor?, PaneMouseCell?) -> Unit,
     onResize: (Int) -> Unit, onFinishResize: (Int) -> Unit, wheelConnection: DirectConnection?,
-    onWheel: (DirectConnection, PaneMouseCell, Int) -> Unit,
+    onWheel: suspend (DirectConnection, PaneMouseCell, Int) -> Boolean,
 ) {
     val vertical = state.vertical
     val latestOutput = rememberUpdatedState(output)
@@ -552,7 +559,11 @@ private fun PaneOutput(
     val approximateCellWidth = with(density) { textSize.sp.toPx() * 0.6f }.coerceAtLeast(1f)
     val wheelTarget = wheelConnection?.takeIf { liveGrid != null && liveGrid.width > 0 && liveGrid.height > 0 &&
         output?.sgrMouse == true && state.heldOutput == null }
-    val gestures = Modifier.paneTwoFingerGestures(textSize, onResize, onFinishResize, wheelTarget) { at, steps ->
+    val wheelScope = rememberCoroutineScope()
+    val sendWheel by rememberUpdatedState(onWheel)
+    var lastWheel by remember(wheelTarget) { mutableStateOf<PaneWheelGesture?>(null) }
+    DisposableEffect(wheelTarget) { onDispose { lastWheel?.discard() } }
+    val gestures = Modifier.paneTwoFingerGestures(textSize, onResize, onFinishResize, wheelTarget) { at ->
         if (wheelTarget != null && liveGrid != null) {
             val info = vertical.layoutInfo
             val bottom = info.viewportSize.height - info.beforeContentPadding
@@ -565,11 +576,17 @@ private fun PaneOutput(
                     ?: (x / approximateCellWidth).toInt().coerceIn(0, liveGrid.width - 1)
                 PaneMouseCell.onLiveRow(column, fromBottom, liveGrid.width, liveGrid.height)
             } else {
-                // Tapping the blank viewport margin has no glyph to map; wheel over the pane itself.
+                // A blank viewport margin has no glyph to map; wheel over the pane itself.
                 PaneMouseCell(liveGrid.width / 2, liveGrid.height / 2, liveGrid.width, liveGrid.height)
             }
-            if (cell != null) onWheel(wheelTarget, cell, steps)
-        }
+            cell?.let {
+                // Keep the initial cell even as the pane redraws underneath the fingers.
+                lastWheel?.discard()
+                PaneWheelGesture(wheelScope) { steps ->
+                    wheelTarget.valid && sendWheel(wheelTarget, it, steps)
+                }.also { lastWheel = it }
+            }
+        } else null
     }
 
     BoxWithConstraints(modifier.then(gestures).clipToBounds().background(background)) {

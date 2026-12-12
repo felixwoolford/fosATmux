@@ -1,6 +1,12 @@
 package dev.tmuxremote
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -185,6 +191,47 @@ class SshTmuxIntegrationTest {
                     assertTrue(tmux.listPanes().none { it.ref.session == cleanup.session })
                     assertEquals("key probe", tmux.listPanes().single { it.ref == probe }.sessionName)
                 }
+            }
+        } finally {
+            runCatching { localTmux(directory, "kill-server") }
+        }
+    }
+
+    @Test fun observesOnlyTheFocusedPaneWithoutResizingOrInterruptingSsh() = runBlocking {
+        val env = System.getenv()
+        val port = env["TMUX_TEST_SSH_PORT"]?.toIntOrNull()
+        assumeTrue("Run scripts/test-ssh.sh to start the loopback fixture", port != null)
+        val directory = env.getValue("TMUX_TEST_SOCKET_DIR")
+        val fingerprint = fingerprintOf(Base64.getDecoder().decode(File(env.getValue("TMUX_TEST_SSH_HOST_KEY")).readText().split(' ')[1]))
+        val identity = identity()
+        File(env.getValue("TMUX_TEST_SSH_AUTHORIZED_KEYS")).writeText(identity.authorizedKey + "\n")
+        val host = SshHost("127.0.0.1", port!!, env.getValue("TMUX_TEST_SSH_USER"), fingerprint)
+        val fixture = "pane event probe"
+        localTmux(directory, "new-session", "-d", "-s", fixture, "-x", "137", "-y", "42", "stty -echo; printf 'ready\\n'; exec cat")
+        try {
+            localTmux(directory, "split-window", "-d", "-t", fixture, "stty -echo; printf 'ready\\n'; exec cat")
+            SshClient(host, identity).use { ssh ->
+                val tmux = Tmux(ssh::execute)
+                val panes = tmux.listPanes().filter { it.sessionName == fixture }.sortedBy { it.paneIndex }
+                assertEquals(2, panes.size)
+                val (focus, other) = panes
+                await { panes.all { tmux.capture(it.ref).contains("ready") } }
+                val geometry = panes.associate { it.ref to it.geometry }
+                ssh.paneEventChannel(focus.ref).use { channel ->
+                    val events = withTimeout(5_000) {
+                        runInterruptible(Dispatchers.IO) { channel.start().also { it.subscribe(setOf(other.ref.pane)) } }
+                    }
+                    assertEquals(geometry, tmux.listPanes().filter { it.sessionName == fixture }.associate { it.ref to it.geometry })
+                    // Output on the sibling must not wake the focused observer.
+                    tmux.send(other.ref, "unwatched event")
+                    await { tmux.capture(other.ref).contains("unwatched event") }
+                    assertNull(withTimeoutOrNull(250) { runInterruptible(Dispatchers.IO) { events.awaitChange() } })
+                    tmux.send(focus.ref, "watched event")
+                    withTimeout(1_500) { runInterruptible(Dispatchers.IO) { events.awaitChange() } }
+                    assertTrue(tmux.capture(focus.ref).contains("watched event"))
+                }
+                await { ssh.execute("tmux list-clients -F '#{client_control_mode}'").stdout.lineSequence().none { it == "1" } }
+                assertEquals(geometry, tmux.listPanes().filter { it.sessionName == fixture }.associate { it.ref to it.geometry })
             }
         } finally {
             runCatching { localTmux(directory, "kill-server") }

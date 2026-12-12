@@ -433,6 +433,13 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
     }
 }
 
+/** Never attach to a recycled target. No PTY, environment update, or sizing command. */
+internal fun paneEventsCommand(pane: PaneRef): String {
+    val attach = "attach-session -E -f ignore-size,no-output,pause-after=1 -t ${quote(pane.session)}"
+    val args = listOf("if-shell", "-F", "-t", pane.target, "#{==:#{pid}:#{start_time},${pane.server}}", attach)
+    return "LC_ALL=C exec tmux -u -N -C " + args.joinToString(" ", transform = ::quote)
+}
+
 // Single-quoted arguments with embedded apostrophes work for both the login shell
 // and tmux's nested command parser. Each parser receives its own layer of quoting.
 private fun quote(text: String): String = "'" + text.replace("'", "'\\''") + "'"

@@ -11,12 +11,30 @@ class FontPinchTest {
         assertNull(motion.action)
         motion.move(2f, 54f, 2f, 1.03f)
         assertEquals(TwoFingerAction.WHEEL, motion.action)
-        assertEquals(2, motion.wheelSteps(28f))
+        assertEquals(2, motion.takeWheelSteps(28f))
+        assertEquals(0, motion.takeWheelSteps(28f)) // No repeat of the same movement.
         motion.move(0f, -114f, 22f, 1.3f)
         assertEquals(TwoFingerAction.WHEEL, motion.action)
-        assertEquals(-2, motion.wheelSteps(28f))
+        assertEquals(-4, motion.takeWheelSteps(28f))
         motion.move(0f, -1000f, 0f, 1f)
-        assertEquals(-MAX_WHEEL_STEPS, motion.wheelSteps(28f))
+        assertEquals(-MAX_WHEEL_STEPS, motion.takeWheelSteps(28f))
+        assertEquals(0, motion.takeWheelSteps(28f))
+    }
+
+    @Test fun respondsAtSlopThenCarriesFractionalTravelBetweenMoves() {
+        val motion = TwoFingerMotion(8f)
+        motion.move(0f, 7f, 0f, 1f)
+        assertEquals(0, motion.takeWheelSteps(28f))
+        motion.move(0f, 2f, 0f, 1f)
+        assertEquals(1, motion.takeWheelSteps(28f))
+        motion.move(0f, 20f, 0f, 1f)
+        assertEquals(0, motion.takeWheelSteps(28f))
+        motion.move(0f, 10f, 0f, 1f)
+        assertEquals(1, motion.takeWheelSteps(28f))
+        motion.move(0f, -29f, 0f, 1f)
+        assertEquals(0, motion.takeWheelSteps(28f))
+        motion.move(0f, -1f, 0f, 1f)
+        assertEquals(-1, motion.takeWheelSteps(28f))
     }
 
     @Test fun changingSpreadLocksToPinchAndNeverSendsWheel() {
@@ -27,14 +45,14 @@ class FontPinchTest {
         assertEquals(1.21f, motion.zoom, 0.0001f)
         motion.move(0f, 90f, 0f, 1f)
         assertEquals(TwoFingerAction.PINCH, motion.action)
-        assertEquals(0, motion.wheelSteps(28f))
+        assertEquals(0, motion.takeWheelSteps(28f))
     }
 
     @Test fun horizontalTravelDoesNotBecomeWheelInput() {
         val motion = TwoFingerMotion(8f)
         motion.move(45f, 15f, 0f, 1f)
         assertNull(motion.action)
-        assertEquals(0, motion.wheelSteps(28f))
+        assertEquals(0, motion.takeWheelSteps(28f))
     }
 
     @Test fun smallPinchMovementsAccumulateWithoutRoundingAwayTheGesture() {
