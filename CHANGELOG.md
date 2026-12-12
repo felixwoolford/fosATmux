@@ -2,5 +2,5 @@
 
 ## Unreleased
 
-- Opt in to live pane refresh per host. tmux output events trigger snapshots so host-side scrolling and edits show up sooner, with ordinary polling if events are unavailable.
+- Opt in to live pane refresh per host. On tmux 3.8, output events trigger snapshots without attaching a client. Older hosts poll unless control-mode attachment is separately enabled.
 - Two-finger scrolling inside mouse-enabled panes sends wheel events during the swipe instead of waiting for release.

@@ -46,6 +46,39 @@ class TmuxPaneEventsTest {
         assertThrows(IOException::class.java) { feed.awaitChange() }
     }
 
+    @Test fun detachedEventsWakeOncePerGenerationIncludingOutputBetweenWaits() {
+        // Start at 7, get an activity wake at 8, then re-arm at 12 (several missed pulses).
+        val feed = detached("7", "8", "12", "12", "13")
+        feed.awaitReady()
+        repeat(3) { feed.awaitChange() }
+        assertThrows(IOException::class.java) { feed.awaitChange() }
+    }
+
+    @Test fun detachedEventsDistinguishUnsupportedHostFromStaleTargetOrInvalidStream() {
+        assertThrows(PaneWaitUnsupported::class.java) { detached(PANE_EVENTS_UNSUPPORTED).awaitReady() }
+        listOf(PANE_EVENTS_STALE, "invalid").forEach { line ->
+            val failure = assertThrows(IOException::class.java) { detached(line).awaitReady() }
+            assertFalse(failure is PaneWaitUnsupported)
+        }
+    }
+
+    @Test fun detachedCommandChecksServerAndFiltersPaneEventsWithoutAttachingOrChangingSettings() {
+        val command = detachedPaneEventsCommand(target)
+        assertTrue(command.startsWith("exec sh -c "))
+        assertTrue(command.contains("#{==:#{pid}:#{start_time},100:200}"))
+        assertTrue(command.contains("#{==:#{pane},%1}"))
+        assertTrue(command.contains("wait-for -E -F"))
+        assertTrue(command.contains("pane-activity"))
+        assertEquals(2, Regex(PANE_GENERATION_PREFIX).findAll(command).count())
+        listOf("attach-session", "set-hook", "pipe-pane", "refresh-client", "tmux -u -N -C").forEach {
+            assertFalse(command.contains(it))
+        }
+    }
+
+    private fun detached(vararg messages: String): DetachedPaneEvents = DetachedPaneEvents(ByteArrayInputStream(
+        messages.joinToString("\n", postfix = "\n") { if (it.startsWith("__")) it else PANE_GENERATION_PREFIX + it }.toByteArray()
+    ))
+
     @Test fun observerAttachesOnlyAfterCheckingServerAndDoesNotSetSizeOrUpdateEnvironment() {
         val command = paneEventsCommand(target)
         assertTrue(command.startsWith("LC_ALL=C exec tmux -u -N -C 'if-shell' '-F' '-t' '\$0:@2.%1'"))

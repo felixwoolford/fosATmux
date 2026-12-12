@@ -440,6 +440,38 @@ internal fun paneEventsCommand(pane: PaneRef): String {
     return "LC_ALL=C exec tmux -u -N -C " + args.joinToString(" ", transform = ::quote)
 }
 
+/** The wait and its initial generation are queued together on the same unattached tmux client. */
+internal fun detachedPaneEventsCommand(pane: PaneRef): String {
+    val target = quote(pane.target)
+    val generation = "display-message -p -t $target ${quote(PANE_GENERATION_PREFIX + "#{pane_output_generation}")}"
+    val paneMatches = quote("#{==:#{pane},${pane.pane}}")
+    val wait = "wait-for -E -F $paneMatches pane-activity"
+    val observe = "if-shell -F -t $target ${quote("#{!=:#{pane_output_generation},}")} " +
+        "${quote("$generation ; $wait ; $generation")} ${quote("display-message -p $PANE_EVENTS_UNSUPPORTED")}"
+    val args = listOf("if-shell", "-F", "-t", pane.target, "#{==:#{pid}:#{start_time},${pane.server}}", observe,
+        "display-message -p $PANE_EVENTS_STALE")
+    // The shell is tied to the SSH channel's stdin. On EOF the watchdog terminates this shell,
+    // whose exit trap reaps the blocked waiter. No temporary files, tmux hooks, or pane pipes.
+    val script = """
+        LC_ALL=C; export LC_ALL
+        cleanup() {
+            trap '' HUP INT TERM
+            for child in ${'$'}(jobs -p); do kill "${'$'}child" 2>/dev/null || :; done
+            wait
+        }
+        trap cleanup 0
+        trap 'exit 0' HUP INT TERM
+        exec 3<&0
+        ( IFS= read -r unused <&3; kill -TERM "${'$'}${'$'}" 2>/dev/null ) >/dev/null 2>&1 &
+        while :; do
+            tmux -u -N ${args.joinToString(" ", transform = ::quote)} </dev/null 3<&- &
+            wait "${'$'}!" || exit "${'$'}?"
+            sleep 0.1 || exit "${'$'}?"
+        done
+    """.trimIndent()
+    return "exec sh -c ${quote(script)}"
+}
+
 // Single-quoted arguments with embedded apostrophes work for both the login shell
 // and tmux's nested command parser. Each parser receives its own layer of quoting.
 private fun quote(text: String): String = "'" + text.replace("'", "'\\''") + "'"

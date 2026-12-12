@@ -238,6 +238,54 @@ class SshTmuxIntegrationTest {
         }
     }
 
+    @Test fun waitsForPaneOutputWithoutAttachingAndCleansUpOnChannelClose() = runBlocking {
+        val env = System.getenv()
+        val port = env["TMUX_TEST_SSH_PORT"]?.toIntOrNull()
+        assumeTrue("Run scripts/test-ssh.sh to start the loopback fixture", port != null)
+        val directory = env.getValue("TMUX_TEST_SOCKET_DIR")
+        val fingerprint = fingerprintOf(Base64.getDecoder().decode(File(env.getValue("TMUX_TEST_SSH_HOST_KEY")).readText().split(' ')[1]))
+        val identity = identity()
+        File(env.getValue("TMUX_TEST_SSH_AUTHORIZED_KEYS")).writeText(identity.authorizedKey + "\n")
+        val host = SshHost("127.0.0.1", port!!, env.getValue("TMUX_TEST_SSH_USER"), fingerprint)
+        val fixture = "detached event probe"
+        localTmux(directory, "new-session", "-d", "-s", fixture, "-x", "137", "-y", "42", "stty -echo; printf 'ready\\n'; exec cat")
+        try {
+            localTmux(directory, "split-window", "-d", "-t", fixture, "stty -echo; printf 'ready\\n'; exec cat")
+            SshClient(host, identity).use { ssh ->
+                val tmux = Tmux(ssh::execute)
+                val (focus, other) = tmux.listPanes().filter { it.sessionName == fixture }.sortedBy { it.paneIndex }
+                await { listOf(focus, other).all { tmux.capture(it.ref).contains("ready") } }
+                val versionProbe = ssh.execute("tmux display-message -p -t '${focus.ref.target}' '#{pane_output_generation}'")
+                assumeTrue("tmux must support pane events", versionProbe.stdout.trim().toULongOrNull() != null)
+                fun attachment() = ssh.execute("tmux display-message -p -t '${focus.ref.target}' " +
+                    "'#{session_attached}:#{session_last_attached}:#{window_width}:#{window_height}'").stdout
+                fun waiters() = ssh.execute("tmux wait-for -E -l pane-activity").also { assertEquals(0, it.status) }.stdout
+                val original = attachment()
+                ssh.paneEventChannel(focus.ref).use { channel ->
+                    val feed = withTimeout(5_000) {
+                        runInterruptible(Dispatchers.IO) { channel.startDetached().also { it.awaitReady() } }
+                    }
+                    await { waiters().contains("event pane-activity waiting:") }
+                    assertEquals(original, attachment())
+                    tmux.send(other.ref, "sibling output")
+                    await { tmux.capture(other.ref).contains("sibling output") }
+                    assertNull(withTimeoutOrNull(250) { runInterruptible(Dispatchers.IO) { feed.awaitChange() } })
+                    for (marker in listOf("first watched output", "second watched output")) {
+                        tmux.send(focus.ref, marker)
+                        withTimeout(1_500) { runInterruptible(Dispatchers.IO) { feed.awaitChange() } }
+                        assertTrue(tmux.capture(focus.ref).contains(marker))
+                    }
+                    await { waiters().contains("event pane-activity waiting:") }
+                    assertEquals(original, attachment())
+                }
+                await { waiters().isBlank() }
+                assertEquals(original, attachment())
+            }
+        } finally {
+            runCatching { localTmux(directory, "kill-server") }
+        }
+    }
+
     private fun identity() = SshIdentity(KeyPairGenerator.getInstance("EC").run {
         initialize(ECGenParameterSpec("secp256r1"))
         generateKeyPair()

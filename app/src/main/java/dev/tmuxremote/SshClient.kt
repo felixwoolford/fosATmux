@@ -175,8 +175,17 @@ internal class SshClient(private val host: SshHost, private val identity: SshIde
 
 /** Separate channel: neither its lifetime nor its failure closes the command transport. */
 internal class SshPaneEventChannel(private val channel: ChannelExec, private val pane: PaneRef) : AutoCloseable {
+    private var remoteStdin: OutputStream? = null
+
     fun start(): TmuxPaneEvents {
-        channel.setCommand(paneEventsCommand(pane))
+        val (input, output) = open(paneEventsCommand(pane))
+        return TmuxPaneEvents(input, output, pane)
+    }
+
+    fun startDetached(): DetachedPaneEvents = DetachedPaneEvents(open(detachedPaneEventsCommand(pane)).first)
+
+    private fun open(command: String): Pair<InputStream, OutputStream> {
+        channel.setCommand(command)
         channel.setPty(false)
         // Drain stdout through a pipe; discard diagnostics rather than retaining remote output.
         channel.setErrStream(object : OutputStream() {
@@ -184,16 +193,25 @@ internal class SshPaneEventChannel(private val channel: ChannelExec, private val
             override fun write(bytes: ByteArray, offset: Int, length: Int) = Unit
         })
         val input: InputStream = channel.inputStream
-        val output = channel.outputStream
+        val output = channel.outputStream.also { remoteStdin = it }
         try {
             channel.connect(3_000)
         } catch (e: JSchException) {
             throw IOException("Could not start tmux pane events.", e)
         }
-        return TmuxPaneEvents(input, output, pane)
+        return input to output
     }
 
-    override fun close() = channel.disconnect()
+    override fun close() {
+        try {
+            // EOF also stops the non-attaching watcher when the SSH session itself is reused.
+            remoteStdin?.close()
+        } catch (_: IOException) {
+            // The transport may already be gone.
+        } finally {
+            channel.disconnect()
+        }
+    }
 }
 
 private class PinnedHostKey(private val expected: String) : HostKeyRepository {

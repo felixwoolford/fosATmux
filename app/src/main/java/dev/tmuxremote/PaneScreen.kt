@@ -209,8 +209,11 @@ internal fun PaneScreen(
                         Text(title, style = MaterialTheme.typography.titleSmall)
                         Text("${remote.activeHost?.label.orEmpty()} · ${remote.status}", style = MaterialTheme.typography.bodySmall)
                         if (remote.liveRefreshEnabled) {
-                            Text(if (remote.liveRefreshActive) "Live refresh active" else "Live refresh enabled · using polling",
-                                style = MaterialTheme.typography.bodySmall)
+                            Text(when (remote.liveRefreshBackend) {
+                                PaneRefreshBackend.DETACHED -> "Live refresh active · not attached"
+                                PaneRefreshBackend.CONTROL -> "Live refresh active · control mode attached"
+                                null -> "Live refresh enabled · using polling"
+                            }, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     DropdownMenuItem(text = { Text("Hosts") }, enabled = !remote.busy, onClick = {
@@ -234,6 +237,15 @@ internal fun PaneScreen(
                             remote.setLiveRefresh(!remote.liveRefreshEnabled)
                             optionsOpen = false
                         })
+                    if (remote.liveRefreshEnabled && remote.liveRefreshBackend != PaneRefreshBackend.DETACHED) {
+                        DropdownMenuItem(text = {
+                            Text(if (remote.controlFallbackEnabled) "Disallow control-mode fallback"
+                                else "Allow control-mode attachment on older tmux")
+                        }, onClick = {
+                            remote.setControlFallback(!remote.controlFallbackEnabled)
+                            optionsOpen = false
+                        })
+                    }
                     DropdownMenuItem(text = { Text(if (wrap) "Turn wrapping off" else "Turn wrapping on") }, onClick = {
                         outputState.clearTapAnchor()
                         wrap = !wrap

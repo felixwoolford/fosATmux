@@ -84,6 +84,42 @@ internal class TmuxPaneEvents(
     }
 }
 
+internal const val PANE_GENERATION_PREFIX = "__TMUXPEEKER_GENERATION__:"
+internal const val PANE_EVENTS_UNSUPPORTED = "__TMUXPEEKER_NO_PANE_EVENTS__"
+internal const val PANE_EVENTS_STALE = "__TMUXPEEKER_STALE_PANE__"
+internal class PaneWaitUnsupported : IOException("This tmux does not support detached pane events.")
+
+/** Only small generation markers cross SSH; terminal output still comes from snapshots. */
+internal class DetachedPaneEvents(input: InputStream) {
+    private val lines = ControlLinePrefixes(input)
+    private var seen: String? = null
+
+    fun awaitReady() { seen = nextGeneration() }
+
+    fun awaitChange() {
+        while (true) {
+            val generation = nextGeneration()
+            if (generation != seen) {
+                seen = generation
+                return
+            }
+        }
+    }
+
+    private fun nextGeneration(): String {
+        while (true) {
+            val line = lines.read() ?: throw IOException("tmux ended the detached pane watcher.")
+            if (line == PANE_EVENTS_UNSUPPORTED) throw PaneWaitUnsupported()
+            if (line == PANE_EVENTS_STALE) throw IOException("The watched pane no longer belongs to this tmux server.")
+            if (line.startsWith(PANE_GENERATION_PREFIX)) {
+                val generation = line.removePrefix(PANE_GENERATION_PREFIX)
+                if (generation.length in 1..20 && generation.all { it in '0'..'9' }) return generation
+                throw IOException("Invalid tmux pane generation.")
+            }
+        }
+    }
+}
+
 /** Store only a line's prefix. Busy panes can emit large (octal-escaped) %output payloads. */
 private class ControlLinePrefixes(private val input: InputStream) {
     private val buffer = ByteArray(8_192)

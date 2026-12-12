@@ -24,11 +24,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 
+internal enum class PaneRefreshBackend { DETACHED, CONTROL }
+
 /** UI state is confined to the main thread; SSH operations are serialized off it. */
 internal class RemoteState(context: Context) {
     private val store = HostStore(context.getSharedPreferences("ssh-host", Context.MODE_PRIVATE))
     private val livePreferences = context.getSharedPreferences("pane-events", Context.MODE_PRIVATE)
     private var liveHosts by mutableStateOf(livePreferences.getStringSet("enabled-hosts", emptySet()).orEmpty().toSet())
+    private var controlHosts by mutableStateOf(livePreferences.getStringSet("control-fallback-hosts", emptySet()).orEmpty().toSet())
     private var profiles by mutableStateOf(store.load())
     private val lock = Mutex()
     private val directActions = Mutex()
@@ -42,8 +45,9 @@ internal class RemoteState(context: Context) {
     val activeHost: SavedHost? get() = profiles.active
     val selected: PaneRef? get() = activeHost?.pane
     val liveRefreshEnabled get() = activeHost?.id in liveHosts
-    val liveRefreshActive get() = watching?.let { it.revision == revision && it.pane == selected } == true
-    private var watching by mutableStateOf<PaneEchoTarget?>(null)
+    val controlFallbackEnabled get() = activeHost?.id in controlHosts
+    val liveRefreshBackend get() = watching?.takeIf { it.first.revision == revision && it.first.pane == selected }?.second
+    private var watching by mutableStateOf<Pair<PaneEchoTarget, PaneRefreshBackend>?>(null)
     var revision by mutableIntStateOf(0)
         private set
     var publicKey by mutableStateOf<String?>(null)
@@ -103,7 +107,21 @@ internal class RemoteState(context: Context) {
         saveLiveHosts(if (enabled) liveHosts + id else liveHosts - id)
     }
 
-    private fun forgetLiveRefresh(id: String) = saveLiveHosts(liveHosts - id)
+    fun setControlFallback(enabled: Boolean) {
+        val id = activeHost?.id ?: return
+        saveControlHosts(if (enabled) controlHosts + id else controlHosts - id)
+    }
+
+    private fun forgetLiveRefresh(id: String) {
+        saveLiveHosts(liveHosts - id)
+        saveControlHosts(controlHosts - id)
+    }
+
+    private fun saveControlHosts(ids: Set<String>) {
+        if (ids == controlHosts) return
+        controlHosts = ids
+        livePreferences.edit().putStringSet("control-fallback-hosts", ids).apply()
+    }
 
     private fun saveLiveHosts(ids: Set<String>) {
         if (ids == liveHosts) return
@@ -260,46 +278,65 @@ internal class RemoteState(context: Context) {
         }
     }
 
-    private data class Watch(val target: PaneEchoTarget, val connection: DirectConnection)
+    private data class Watch(val target: PaneEchoTarget, val connection: DirectConnection, val allowControl: Boolean)
 
     private suspend fun watchFocusedPane() {
         snapshotFlow {
             val wanted = selected
             if (wanted != null && online && liveRefreshEnabled && preview != null) {
-                Watch(PaneEchoTarget(revision, wanted), directConnection)
+                Watch(PaneEchoTarget(revision, wanted), directConnection, controlFallbackEnabled)
             } else null
         }.collectLatest { watch ->
             if (watch == null) return@collectLatest
-            val target = watch.target
             while (currentCoroutineContext().isActive) {
-                val subscription = PaneEventSubscription(target)
-                val peers = panes.mapNotNull { it.ref.takeIf { it.sessionKey == target.pane.sessionKey }?.pane }.toSet()
                 try {
-                    withContext(Dispatchers.IO) {
-                        val channel = lock.withLock {
-                            if (!watch.connection.valid || clientRevision != target.revision) throw SshDisconnected()
-                            client?.paneEventChannel(target.pane) ?: throw SshDisconnected()
-                        }
-                        channel.use {
-                            val feed = withTimeoutOrNull(5_000) {
-                                runInterruptible { channel.start().also { it.subscribe(peers) } }
-                            } ?: return@use
-                            refresh.subscribed(subscription)
-                            withContext(Dispatchers.Main.immediate) { watching = target }
-                            while (isActive) {
-                                runInterruptible { feed.awaitChange() }
-                                refresh.changed(subscription)
-                            }
-                        }
+                    try {
+                        watchPane(watch, PaneRefreshBackend.DETACHED)
+                    } catch (_: PaneWaitUnsupported) {
+                        // A transient failure on a capable host must never turn into an attachment.
+                        if (watch.allowControl) watchPane(watch, PaneRefreshBackend.CONTROL)
+                        else return@collectLatest // Poll until the target, connection, or preference changes.
                     }
                 } catch (_: IOException) {
                     // The side channel is optional; ordinary SSH polling and input still work.
-                } finally {
-                    refresh.unsubscribed(subscription)
-                    watching = null
                 }
-                delay(30_000) // Don't continuously reattach on a host that refuses control mode.
+                delay(30_000) // Don't continuously retry on a failing host.
             }
+        }
+    }
+
+    private suspend fun watchPane(watch: Watch, backend: PaneRefreshBackend) {
+        val target = watch.target
+        val subscription = PaneEventSubscription(target)
+        val peers = if (backend == PaneRefreshBackend.CONTROL) {
+            panes.mapNotNull { it.ref.takeIf { it.sessionKey == target.pane.sessionKey }?.pane }.toSet()
+        } else emptySet()
+        try {
+            withContext(Dispatchers.IO) {
+                val channel = lock.withLock {
+                    if (!watch.connection.valid || clientRevision != target.revision) throw SshDisconnected()
+                    client?.paneEventChannel(target.pane) ?: throw SshDisconnected()
+                }
+                channel.use {
+                    val awaitChange: () -> Unit = withTimeoutOrNull(5_000) {
+                        runInterruptible {
+                            when (backend) {
+                                PaneRefreshBackend.DETACHED -> channel.startDetached().also { it.awaitReady() }::awaitChange
+                                PaneRefreshBackend.CONTROL -> channel.start().also { it.subscribe(peers) }::awaitChange
+                            }
+                        }
+                    } ?: return@use
+                    refresh.subscribed(subscription)
+                    withContext(Dispatchers.Main.immediate) { watching = target to backend }
+                    while (isActive) {
+                        runInterruptible { awaitChange() }
+                        refresh.changed(subscription)
+                    }
+                }
+            }
+        } finally {
+            refresh.unsubscribed(subscription)
+            watching = null
         }
     }
 
