@@ -1,6 +1,7 @@
 package dev.tmuxremote
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -302,6 +303,40 @@ class TmuxTest {
         val pane = PaneRef("100:200", "\$0", "@2", "%1")
         val error = assertThrows(TmuxError::class.java) { tmux.send(pane, "first\nsecond", appendEnter = false) }
         assertTrue(error.message.orEmpty().contains("Nothing was sent"))
+    }
+
+    @Test fun trackedDraftReportsProgramBeforeInputWithoutPressingEnter() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val commands = mutableListOf<String>()
+        val tmux = Tmux { wire ->
+            commands += wire
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\nzsh\n", "")
+        }
+        assertEquals("zsh", tmux.sendDraft(pane, "one line"))
+        assertEquals("zsh", tmux.sendDraft(pane, "two\nlines"))
+        assertTrue(commands[0].indexOf("pane_current_command") in 0 until commands[0].indexOf("send-keys"))
+        assertFalse(commands[0].contains("Enter"))
+        assertTrue(commands[1].indexOf("bracket_paste_flag") < commands[1].indexOf("pane_current_command"))
+        assertTrue(commands[1].indexOf("pane_current_command") < commands[1].indexOf("paste-buffer"))
+    }
+
+    @Test fun withdrawSendsOneKeyOnlyForTheSameProgramAndAcceptingPane() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        val key = requireNotNull(PaneUndoKey.parse("Ctrl+_"))
+        var calls = 0
+        val tmux = Tmux { wire ->
+            calls++
+            assertTrue(wire.contains("'if-shell' '-F' '-t' '\$0:@2.%1' '#{==:#{pid}:#{start_time},100:200}'"))
+            assertTrue(wire.contains("#{==:#{pane_current_command},zsh}"))
+            assertTrue(listOf("pane_in_mode", "pane_dead", "pane_input_off").all { wire.contains("#{==:#{$it},0}") })
+            assertTrue(wire.contains("C-_"))
+            assertEquals(1, Regex("send-keys").findAll(wire).count())
+            assertFalse(wire.contains("BSpace") || wire.contains("Enter"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n__TMUX_ANDROID_UNDO_REFUSED__\n", "")
+        }
+        assertThrows(TmuxError::class.java) { tmux.withdrawDraft(pane, "zsh", key) }
+        assertThrows(IllegalArgumentException::class.java) { tmux.withdrawDraft(pane, "name,#{}", key) }
+        assertEquals(1, calls)
     }
 
     @Test fun modifiersAreSentAsPartOfOneTargetedKey() {

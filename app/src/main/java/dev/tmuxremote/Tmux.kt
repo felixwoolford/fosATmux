@@ -146,27 +146,35 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
     }
 
     fun send(pane: PaneRef, text: String, appendEnter: Boolean = true) {
+        sendText(pane, text, appendEnter, reportProgram = false)
+    }
+
+    fun sendDraft(pane: PaneRef, text: String): String? = sendText(pane, text, appendEnter = false, reportProgram = true)
+
+    private fun sendText(pane: PaneRef, text: String, appendEnter: Boolean, reportProgram: Boolean): String? {
         val draft = normalizePaneDraft(text)
         require(draft.isNotBlank() && draft.length <= MAX_PANE_DRAFT_LENGTH &&
             draft.none { it.isISOControl() && it != '\n' && it != '\t' }) {
             "Enter text without control keys (up to $MAX_PANE_DRAFT_LENGTH characters)."
         }
-        if (draft.any { it == '\n' || it == '\t' }) {
+        val report = if (reportProgram) "display-message -p -t ${quote(pane.target)} '#{pane_current_command}' ; " else ""
+        val output = if (draft.any { it == '\n' || it == '\t' }) {
             require(!appendEnter) { "Paste the draft without a submit key first." }
-            pasteDraft(pane, draft)
-            return
+            pasteDraft(pane, draft, report)
+        } else {
+            val type = literalKeyCommand(pane, draft)
+            guarded(pane, report + if (appendEnter) "$type ; ${keyCommand(pane, PaneKey.ENTER)}" else type)
         }
-        val type = literalKeyCommand(pane, draft)
-        guarded(pane, if (appendEnter) "$type ; ${keyCommand(pane, PaneKey.ENTER)}" else type)
+        return if (reportProgram) output.lineSequence().firstOrNull()?.takeIf(::canTrackUndoProgram) else null
     }
 
-    private fun pasteDraft(pane: PaneRef, draft: String) {
+    private fun pasteDraft(pane: PaneRef, draft: String, report: String): String {
         val buffer = "tmux-remote-${UUID.randomUUID()}"
         val target = quote(pane.target)
         // Check after loading, in the server queue immediately before the paste. Never fall back
         // to raw newlines: a shell could take them as Enter instead of inserting a draft.
         val readyToPaste = "#{&&:#{==:#{bracket_paste_flag},1},#{&&:#{==:#{pane_in_mode},0},#{==:#{pane_input_off},0}}}"
-        val paste = quote("paste-buffer -p -r -d -b $buffer -t $target")
+        val paste = quote(report + "paste-buffer -p -r -d -b $buffer -t $target")
         val refuse = quote("delete-buffer -b $buffer ; display-message -p $pasteRefused")
         val output = try {
             guarded(pane, "load-buffer -b $buffer - ; if-shell -F -t $target ${quote(readyToPaste)} $paste $refuse",
@@ -178,6 +186,18 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         }
         if (output.lineSequence().any { it == pasteRefused }) {
             throw TmuxError("This pane isn't accepting bracketed paste. Nothing was sent; your draft is still here.")
+        }
+        return output
+    }
+
+    fun withdrawDraft(pane: PaneRef, program: String, key: PaneUndoKey) {
+        require(canTrackUndoProgram(program))
+        val allowed = listOf("pane_current_command" to program, "pane_in_mode" to "0", "pane_input_off" to "0", "pane_dead" to "0")
+            .map { (format, value) -> "#{==:#{$format},$value}" }.reduce { left, right -> "#{&&:$left,$right}" }
+        val undo = quote(namedKeyCommand(pane, key.tmuxName))
+        if (guarded(pane, "if-shell -F -t ${quote(pane.target)} ${quote(allowed)} $undo 'display-message -p $undoRefused'")
+                .lineSequence().any { it == undoRefused }) {
+            throw TmuxError("Undo not sent: the pane's program or input mode changed.")
         }
     }
 
@@ -420,6 +440,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         private const val stale = "__TMUX_ANDROID_TARGET_GONE__"
         private const val pasteRefused = "__TMUX_ANDROID_PASTE_REFUSED__"
         private const val mouseRefused = "__TMUX_ANDROID_MOUSE_REFUSED__"
+        private const val undoRefused = "__TMUX_ANDROID_UNDO_REFUSED__"
         private const val cursorPrefix = "__TMUX_ANDROID_CURSOR__\t"
         private const val cursorFormat = cursorPrefix + "#{cursor_flag}\t#{cursor_x}\t#{cursor_y}\t#{pane_width}\t#{pane_height}\t#{pane_in_mode}" +
             "\t#{mouse_any_flag}\t#{mouse_sgr_flag}\t#{pane_input_off}"

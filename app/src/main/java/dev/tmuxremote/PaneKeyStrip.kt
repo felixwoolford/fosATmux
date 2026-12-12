@@ -39,7 +39,8 @@ private val keyPadding = PaddingValues(horizontal = 2.dp)
 @Composable
 internal fun PaneKeyStrip(
     canAct: Boolean, hasDraft: Boolean, onDraft: (String) -> Unit,
-    onSend: () -> Unit, onKey: (PaneKey, PaneModifier?) -> Unit, onMacro: (PaneKeyMacro) -> Unit,
+    onSend: () -> Unit, onWithdraw: (() -> Unit)? = null,
+    onKey: (PaneKey, PaneModifier?) -> Unit, onMacro: (PaneKeyMacro) -> Unit,
 ) {
     var armed by remember { mutableStateOf<PaneModifier?>(null) }
     fun press(key: PaneKey) {
@@ -58,9 +59,15 @@ internal fun PaneKeyStrip(
         PaneModifierMenu(Modifier.weight(1f), armed, canAct) { armed = it }
         OutlinedButton(onClick = { press(PaneKey.ENTER) }, enabled = canAct,
             modifier = Modifier.weight(1f), contentPadding = keyPadding) { Text("Enter", maxLines = 1) }
-        Button(onClick = onSend, enabled = canAct && hasDraft, modifier = Modifier.weight(1f),
-            colors = ButtonDefaults.buttonColors(containerColor = tmuxGreen, contentColor = onTmuxGreen),
-            contentPadding = keyPadding) { Text("Send", maxLines = 1) }
+        if (onWithdraw != null && !hasDraft) {
+            OutlinedButton(onClick = onWithdraw, enabled = canAct, modifier = Modifier.weight(1f).semantics {
+                contentDescription = "Withdraw last send"
+            }, contentPadding = keyPadding) { Text("Undo", maxLines = 1) }
+        } else {
+            Button(onClick = onSend, enabled = canAct && hasDraft, modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(containerColor = tmuxGreen, contentColor = onTmuxGreen),
+                contentPadding = keyPadding) { Text("Send", maxLines = 1) }
+        }
     }
 }
 

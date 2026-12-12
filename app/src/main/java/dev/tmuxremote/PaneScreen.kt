@@ -121,6 +121,14 @@ internal fun PaneScreen(
     var filesOpen by remember { mutableStateOf(false) }
     var direct by remember { mutableStateOf(false) }
     var reply by rememberSaveable { mutableStateOf("") }
+    val undoProgram = pane?.program?.takeIf(::canTrackUndoProgram)
+    val undoSetting = undoProgram?.let { "withdraw-key/${remote.activeHost?.id}/$it" }
+    var undoKey by remember(undoSetting) {
+        mutableStateOf(undoSetting?.let { preferences.getString(it, null)?.let(PaneUndoKey::parse) })
+    }
+    var editUndoKey by remember(undoSetting) { mutableStateOf(false) }
+    var confirmWithdraw by remember(undoSetting) { mutableStateOf<SentPaneDraft?>(null) }
+    val lastSend = remote.lastSentDraft?.takeIf { it.pane == ref && it.program == undoProgram }
     val outputState = rememberPaneOutputState(remote.preview, pane?.geometry?.height ?: Int.MAX_VALUE)
     LaunchedEffect(filesOpen) {
         if (!filesOpen) outputState.restoreScroll()
@@ -182,9 +190,35 @@ internal fun PaneScreen(
     }
     fun typeReply() {
         val text = reply
-        scope.launch { if (remote.send(revision, ref, text, appendEnter = false) && reply == text) reply = "" }
+        scope.launch { if (remote.sendDraft(revision, ref, text) && reply == text) reply = "" }
+    }
+    fun requestWithdraw() {
+        if (!canAct || filesOpen || direct || reply.isNotEmpty()) return
+        lastSend?.let { if (undoKey == null) editUndoKey = true else confirmWithdraw = it }
     }
     val pressKey: (PaneKey) -> Unit = { key -> scope.launch { remote.press(revision, ref, key) } }
+
+    if (editUndoKey && undoProgram != null && undoSetting != null) {
+        PaneUndoKeyDialog(undoProgram, undoKey, { editUndoKey = false }) { key ->
+            undoKey = key
+            preferences.edit().putString(undoSetting, key?.label).apply()
+            editUndoKey = false
+        }
+    }
+    val withdraw = confirmWithdraw
+    val shortcut = undoKey
+    if (withdraw != null && shortcut != null) {
+        val dismiss = { confirmWithdraw = null }
+        WithdrawDraftDialog(shortcut, canAct && lastSend === withdraw && reply.isEmpty(), dismiss) {
+            dismiss()
+            scope.launch {
+                if (reply.isEmpty() && remote.lastSentDraft === withdraw && !remote.busy && remote.online) {
+                    reply = withdraw.text
+                    remote.withdrawDraft(revision, withdraw, shortcut)
+                }
+            }
+        }
+    }
 
     Column(modifier) {
         Row(Modifier.fillMaxWidth().height(32.dp).background(tmuxGreen).padding(start = 12.dp),
@@ -252,6 +286,12 @@ internal fun PaneScreen(
                         preferences.edit().putBoolean("terminal-colors", colors).apply()
                         optionsOpen = false
                     })
+                    if (undoProgram != null) {
+                        DropdownMenuItem(text = { Text("Withdraw key…") }, onClick = {
+                            optionsOpen = false
+                            editUndoKey = true
+                        })
+                    }
                     HorizontalDivider()
                     DropdownMenuItem(text = { Text("Split side by side") }, enabled = canAct, onClick = { split(true) })
                     DropdownMenuItem(text = { Text("Split top / bottom") }, enabled = canAct, onClick = { split(false) })
@@ -342,7 +382,9 @@ internal fun PaneScreen(
                                     }
                                     key(filesOpen) {
                                         PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
-                                            onSend = ::typeReply, onKey = { input, modifier ->
+                                            onSend = ::typeReply,
+                                            onWithdraw = if (lastSend != null && reply.isEmpty() && !filesOpen) ::requestWithdraw else null,
+                                            onKey = { input, modifier ->
                                                 scope.launch { remote.press(revision, ref, input, modifier) }
                                             }, onMacro = { macro ->
                                                 scope.launch { remote.runKeyMacro(revision, ref, macro) }

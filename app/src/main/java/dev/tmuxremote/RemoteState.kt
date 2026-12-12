@@ -67,6 +67,8 @@ internal class RemoteState(context: Context) {
         private set
     var actionNote by mutableStateOf<String?>(null)
         private set
+    var lastSentDraft by mutableStateOf<SentPaneDraft?>(null)
+        private set
     var online by mutableStateOf(false)
         private set
     var busy by mutableStateOf(false)
@@ -75,6 +77,7 @@ internal class RemoteState(context: Context) {
         private set
 
     private fun markOffline() {
+        lastSentDraft = null
         if (online) {
             directConnection.invalidate()
             directConnection = DirectConnection()
@@ -166,6 +169,7 @@ internal class RemoteState(context: Context) {
 
     private fun select(pane: PaneRef?) {
         if (selected == pane) return
+        lastSentDraft = null
         saveProfiles(profiles.select(pane))
         preview = null
         actionNote = null
@@ -361,6 +365,9 @@ internal class RemoteState(context: Context) {
         }
         if (revision != version) return
         panes = listing
+        lastSentDraft?.let { draft ->
+            if (listing.none { it.ref == draft.pane && it.program == draft.program }) lastSentDraft = null
+        }
         if (wantedWindow != null && windowPreviewKey == wantedWindow) windowPreview = window
         if (selected == wanted && wanted != null) {
             if (listing.none { it.ref == wanted } || (capture && output == null)) {
@@ -459,8 +466,22 @@ internal class RemoteState(context: Context) {
     suspend fun split(version: Int, pane: PaneRef, sideBySide: Boolean) =
         mutate(version, pane, "Pane split.") { it.split(pane, sideBySide) }
 
-    suspend fun send(version: Int, pane: PaneRef, text: String, appendEnter: Boolean) =
-        mutate(version, pane, null, echoInput = true) { it.send(pane, text, appendEnter) }
+    suspend fun sendDraft(version: Int, pane: PaneRef, text: String): Boolean {
+        val connection = directConnection
+        var program: String? = null
+        val sent = mutate(version, pane, null, echoInput = true) { program = it.sendDraft(pane, text) }
+        if (sent && version == revision && pane == selected && online && connection === directConnection) {
+            lastSentDraft = program?.let { SentPaneDraft(pane, it, text) }
+        }
+        return sent
+    }
+
+    suspend fun withdrawDraft(version: Int, draft: SentPaneDraft, key: PaneUndoKey): Boolean {
+        if (version != revision || selected != draft.pane || busy || !online || lastSentDraft !== draft) return false
+        return mutate(version, draft.pane, "Draft restored. Undo key sent; check the pane.", echoInput = true,
+            direct = directConnection) { it.withdrawDraft(draft.pane, draft.program, key) }
+            .also { if (!it) actionNote = "Draft restored locally. ${actionNote ?: "Undo was not sent."}" }
+    }
 
     suspend fun press(version: Int, pane: PaneRef, key: PaneKey, modifier: PaneModifier? = null): Boolean {
         val label = modifier?.let { "${it.label}+${key.label}" } ?: key.label
@@ -495,6 +516,7 @@ internal class RemoteState(context: Context) {
         // A callback rendered for a previous host must never run against the new one.
         if (version != revision || pane != selected || !online || busy || preview == null || direct?.valid == false) return false
         busy = true
+        lastSentDraft = null
         actionNote = null
         try {
             if (direct == null) remote(host, key, version, operation)
