@@ -1,7 +1,9 @@
 package dev.tmuxremote
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PaneUndoKeyTest {
@@ -21,6 +23,11 @@ class PaneUndoKeyTest {
 
     @Test fun onlyTerminalCliEnablesGroupedSendByDefault() {
         assertEquals(listOf(PaneUndoPreset.CLI), PaneUndoPreset.entries.filter { it.groupSend })
+    }
+
+    @Test fun groupedDraftSendDefaultsToShellProgramsOnly() {
+        listOf("bash", "zsh", "fish", "-zsh", "sh", "ksh").forEach { assertTrue(groupDraftSendByDefault(it)) }
+        listOf("vim", "nvim", "claude", "pi", "node", "ssh", "", null).forEach { assertFalse(groupDraftSendByDefault(it)) }
     }
 
     @Test fun rejectsUnrecognisedSequencesSubmitKeysAndTmuxSyntax() {

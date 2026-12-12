@@ -32,6 +32,11 @@ internal enum class PaneUndoPreset(val title: String, val shortcut: String, val 
     CLI("Terminal CLI", "Ctrl+_", groupSend = true),
 }
 
+private val shellPrograms = setOf("ash", "bash", "csh", "dash", "fish", "ksh", "mksh", "nu", "sh", "tcsh", "zsh")
+
+/** Group ordinary shell edits by default. tmux still has to confirm bracketed paste at dispatch. */
+internal fun groupDraftSendByDefault(program: String?) = program?.removePrefix("-") in shellPrograms
+
 // This name is interpolated into a tmux format comparison, not a shell command.
 internal fun canTrackUndoProgram(name: String) = undoProgram.matches(name)
 private val undoProgram = Regex("[A-Za-z0-9_.+\\-]{1,96}")

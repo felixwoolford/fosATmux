@@ -59,6 +59,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -70,6 +72,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -90,6 +93,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -129,7 +133,7 @@ internal fun PaneScreen(
         mutableStateOf(undoSetting?.let { preferences.getString(it, null)?.let(PaneUndoKey::parse) })
     }
     var groupDraftSend by remember(undoSetting) {
-        mutableStateOf(undoSetting?.let { preferences.getBoolean("$it/group-send", false) } ?: false)
+        mutableStateOf(undoSetting?.let { preferences.getBoolean("$it/group-send", groupDraftSendByDefault(undoProgram)) } ?: false)
     }
     var editUndoKey by remember(undoSetting) { mutableStateOf(false) }
     var confirmWithdraw by remember(undoSetting) { mutableStateOf<SentPaneDraft?>(null) }
@@ -364,7 +368,6 @@ internal fun PaneScreen(
                                     if (!filesOpen) PaneInputMode(Modifier.align(Alignment.CenterStart), direct, !remote.busy, canAct) {
                                         if (it != direct) {
                                             outputState.clearTapAnchor()
-                                            if (!it) keyboard?.hide()
                                             focus.clearFocus()
                                             direct = it
                                         } else if (it) directKeyboard.show()
@@ -400,9 +403,22 @@ internal fun PaneScreen(
                                         remote.sendDirect(revision, ref, connection, steps)
                                     }
                                 } else {
+                                    val draftFocus = remember { FocusRequester() }
+                                    val window = LocalWindowInfo.current
+                                    LaunchedEffect(filesOpen, window) {
+                                        if (!filesOpen) {
+                                            // A popup may still own window focus when switching from Direct.
+                                            snapshotFlow { window.isWindowFocused }.first { it }
+                                            withFrameNanos { }
+                                            if (draftFocus.requestFocus()) {
+                                                withFrameNanos { }
+                                                keyboard?.show()
+                                            }
+                                        }
+                                    }
                                     VerbatimTextInput {
                                         OutlinedTextField(reply, { updateDraft(normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH)) },
-                                            Modifier.fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
+                                            Modifier.focusRequester(draftFocus).fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
                                                 onResize = { draftTextSize = it }, onFinish = { preferences.edit().putInt("draft-font-size", it).apply() }),
                                             minLines = 1, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
                                                 fontSize = draftTextSize.sp, lineHeight = (draftTextSize + 4).sp), label = { Text("Reply to pane") },
