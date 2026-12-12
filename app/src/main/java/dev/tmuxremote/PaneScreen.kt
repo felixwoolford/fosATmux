@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -86,6 +85,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -198,8 +198,7 @@ internal fun PaneScreen(
     Column(modifier) {
         Row(Modifier.fillMaxWidth().height(32.dp).background(tmuxGreen).padding(start = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            Text(title, modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE, velocity = 30.dp),
-                maxLines = 1, softWrap = false, color = onTmuxGreen, style = MaterialTheme.typography.titleSmall)
+            PaneToolbarTitle(title, Modifier.weight(1f))
             Box {
                 IconButton(onClick = { optionsOpen = true }, colors = IconButtonDefaults.iconButtonColors(contentColor = onTmuxGreen),
                     modifier = Modifier.semantics { contentDescription = "Pane options" }) {
@@ -626,6 +625,23 @@ private fun PaneOutput(
         if (state.pinnedTrim != null && vertical.canScrollBackward) {
             Button(modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), onClick = state::followLatest) {
                 Text("Jump to latest")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PaneToolbarTitle(title: String, modifier: Modifier) {
+    key(title) {
+        val scroll = rememberScrollState()
+        val style = MaterialTheme.typography.titleSmall
+        Box(modifier) {
+            Text(title, Modifier.fillMaxWidth().horizontalScroll(scroll), maxLines = 1, softWrap = false,
+                color = onTmuxGreen, style = style)
+            if (scroll.maxValue > 0 && scroll.value == 0 && !scroll.isScrollInProgress) {
+                // At rest show the ellipsis. The scrollable text beneath still handles drags and accessibility.
+                Text(title, Modifier.matchParentSize().background(tmuxGreen).clearAndSetSemantics {},
+                    maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, color = onTmuxGreen, style = style)
             }
         }
     }
