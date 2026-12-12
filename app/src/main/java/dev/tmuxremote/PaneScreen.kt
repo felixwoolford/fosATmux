@@ -86,6 +86,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -121,6 +122,7 @@ internal fun PaneScreen(
     var filesOpen by remember { mutableStateOf(false) }
     var direct by remember { mutableStateOf(false) }
     var reply by rememberSaveable { mutableStateOf("") }
+    var clearedReply by remember { mutableStateOf<String?>(null) }
     val undoProgram = pane?.program?.takeIf(::canTrackUndoProgram)
     val undoSetting = undoProgram?.let { "withdraw-key/${remote.activeHost?.id}/$it" }
     var undoKey by remember(undoSetting) {
@@ -188,9 +190,21 @@ internal fun PaneScreen(
             }
         }
     }
+    fun updateDraft(text: String) {
+        if (reply == text) return
+        reply = text
+        clearedReply = null
+    }
+    fun clearOrRestoreDraft() {
+        if (remote.busy) return
+        if (reply.isNotEmpty()) {
+            clearedReply = reply
+            reply = ""
+        } else clearedReply?.let(::updateDraft)
+    }
     fun typeReply() {
         val text = reply
-        scope.launch { if (remote.sendDraft(revision, ref, text) && reply == text) reply = "" }
+        scope.launch { if (remote.sendDraft(revision, ref, text) && reply == text) updateDraft("") }
     }
     fun requestWithdraw() {
         if (!canAct || filesOpen || direct || reply.isNotEmpty()) return
@@ -213,7 +227,7 @@ internal fun PaneScreen(
             dismiss()
             scope.launch {
                 if (reply.isEmpty() && remote.lastSentDraft === withdraw && !remote.busy && remote.online) {
-                    reply = withdraw.text
+                    updateDraft(withdraw.text)
                     remote.withdrawDraft(revision, withdraw, shortcut)
                 }
             }
@@ -350,9 +364,19 @@ internal fun PaneScreen(
                                             direct = it
                                         } else if (it) directKeyboard.show()
                                     }
-                                    ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy, onActivate = ::closeComposer)
+                                    ComposerGrip(Modifier.align(Alignment.Center), open = true, enabled = !remote.busy,
+                                        touchWidth = 56.dp, onActivate = ::closeComposer)
                                     Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
                                         if (direct) DirectKeyboardButton(directKeyboard)
+                                        if (!direct && (reply.isNotEmpty() || clearedReply != null)) {
+                                            val clear = reply.isNotEmpty()
+                                            TextButton(onClick = ::clearOrRestoreDraft, enabled = !remote.busy,
+                                                modifier = Modifier.height(36.dp).semantics {
+                                                    contentDescription = if (clear) "Clear local draft" else "Restore cleared draft"
+                                                }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                                                Text(if (clear) "Clear" else "Restore", maxLines = 1)
+                                            }
+                                        }
                                         TextButton(onClick = {
                                             keyboard?.hide()
                                             focus.clearFocus()
@@ -372,7 +396,7 @@ internal fun PaneScreen(
                                     }
                                 } else {
                                     VerbatimTextInput {
-                                        OutlinedTextField(reply, { reply = normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH) },
+                                        OutlinedTextField(reply, { updateDraft(normalizePaneDraft(it).take(MAX_PANE_DRAFT_LENGTH)) },
                                             Modifier.fillMaxWidth().heightIn(max = draftHeight).pinchFontSize(draftTextSize,
                                                 onResize = { draftTextSize = it }, onFinish = { preferences.edit().putInt("draft-font-size", it).apply() }),
                                             minLines = 1, textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace,
@@ -381,7 +405,7 @@ internal fun PaneScreen(
                                                 autoCorrectEnabled = false, imeAction = ImeAction.None))
                                     }
                                     key(filesOpen) {
-                                        PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = { reply = it },
+                                        PaneKeyStrip(canAct = canAct && !filesOpen, hasDraft = reply.isNotBlank(), onDraft = ::updateDraft,
                                             onSend = ::typeReply,
                                             onWithdraw = if (lastSend != null && reply.isEmpty() && !filesOpen) ::requestWithdraw else null,
                                             onKey = { input, modifier ->
@@ -418,7 +442,9 @@ private fun PaneInputMode(modifier: Modifier, direct: Boolean, enabled: Boolean,
 }
 
 @Composable
-private fun ComposerGrip(modifier: Modifier, open: Boolean, enabled: Boolean, onActivate: () -> Unit) {
+private fun ComposerGrip(
+    modifier: Modifier, open: Boolean, enabled: Boolean, touchWidth: Dp = 100.dp, onActivate: () -> Unit,
+) {
     val activate by rememberUpdatedState(onActivate)
     val swipe = if (enabled) Modifier.pointerInput(open) {
         var distance = 0f
@@ -429,7 +455,7 @@ private fun ComposerGrip(modifier: Modifier, open: Boolean, enabled: Boolean, on
             onVerticalDrag = { _, dy -> distance += dy },
         )
     } else Modifier
-    Box(modifier.width(100.dp).height(28.dp).then(swipe)
+    Box(modifier.width(touchWidth).height(28.dp).then(swipe)
         .clickable(enabled = enabled, role = Role.Button, onClick = onActivate)
         .semantics { contentDescription = if (open) "Hide reply composer" else "Open reply composer" },
         contentAlignment = if (open) Alignment.Center else Alignment.BottomCenter) {
