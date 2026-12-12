@@ -339,6 +339,21 @@ class TmuxTest {
         assertEquals(1, calls)
     }
 
+    @Test fun vimWithdrawSendsTheInsertModeShortcutInOneGuardedCommand() {
+        val pane = PaneRef("100:200", "\$0", "@2", "%1")
+        var calls = 0
+        val tmux = Tmux { wire ->
+            calls++
+            assertTrue(wire.contains("#{==:#{pane_current_command},nvim}"))
+            assertTrue(wire.contains("C-o u"))
+            assertEquals(1, Regex("send-keys").findAll(wire).count())
+            assertFalse(wire.contains("Escape") || wire.contains("Enter"))
+            CommandResult(0, "__TMUX_ANDROID_TARGET_OK__\n", "")
+        }
+        tmux.withdrawDraft(pane, "nvim", requireNotNull(PaneUndoKey.parse("Ctrl+O u")))
+        assertEquals(1, calls)
+    }
+
     @Test fun modifiersAreSentAsPartOfOneTargetedKey() {
         val commands = mutableListOf<String>()
         val tmux = Tmux { command ->

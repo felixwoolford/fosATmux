@@ -42,7 +42,13 @@ internal fun PaneUndoKeyDialog(program: String, initial: PaneUndoKey?, dismiss: 
             VerbatimTextInput {
                 OutlinedTextField(text, { text = it.take(24) }, Modifier.fillMaxWidth(), singleLine = true,
                     label = { Text("Remote Undo key") }, isError = text.isNotBlank() && key == null,
-                    supportingText = { Text("Vim needs Normal mode. Terminal CLI assumes Emacs-style editing. Leave blank to clear.") },
+                    supportingText = {
+                        Text(when {
+                            key?.vimInsertUndo == true -> "Vim: Insert mode only. Undoes the whole edit block."
+                            key?.label == "u" -> "Plain u needs Vim's Normal mode."
+                            else -> "Terminal CLI assumes Emacs-style editing. Leave blank to clear."
+                        })
+                    },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false))
             }
         }
@@ -54,7 +60,9 @@ internal fun PaneUndoKeyDialog(program: String, initial: PaneUndoKey?, dismiss: 
 @Composable
 internal fun WithdrawDraftDialog(key: PaneUndoKey, enabled: Boolean, dismiss: () -> Unit, withdraw: () -> Unit) {
     AlertDialog(onDismissRequest = dismiss, title = { Text("Withdraw last send?") }, text = {
-        Text("This restores your draft and presses ${key.label} in the pane. Only continue if the sent text is still the last unsent edit. Check the pane before sending again.")
+        Text("This restores your draft and sends ${key.label} to the pane. " +
+            if (key.vimInsertUndo) "Only continue in Vim Insert mode if this Send is the whole edit block. Check the pane before sending again."
+            else "Only continue if the sent text is still the last unsent edit. Check the pane before sending again.")
     }, confirmButton = { TextButton(onClick = withdraw, enabled = enabled) { Text("Withdraw") } },
         dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
 }

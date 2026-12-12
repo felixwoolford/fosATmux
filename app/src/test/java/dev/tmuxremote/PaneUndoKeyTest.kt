@@ -6,21 +6,21 @@ import org.junit.Test
 
 class PaneUndoKeyTest {
     @Test fun acceptsOneKnownKeyOrChord() {
-        assertEquals("C-_", PaneUndoKey.parse(" Ctrl+_ ")?.tmuxName)
-        assertEquals("C--", PaneUndoKey.parse("Ctrl+-")?.tmuxName)
+        assertEquals(listOf("C-_"), PaneUndoKey.parse(" Ctrl+_ ")?.tmuxKeys)
+        assertEquals(listOf("C--"), PaneUndoKey.parse("Ctrl+-")?.tmuxKeys)
         assertEquals("Ctrl+Z", PaneUndoKey.parse("ctrl+z")?.label)
-        assertEquals("M-u", PaneUndoKey.parse("Alt+U")?.tmuxName)
-        assertEquals("u", PaneUndoKey.parse("u")?.tmuxName)
+        assertEquals(listOf("M-u"), PaneUndoKey.parse("Alt+U")?.tmuxKeys)
+        assertEquals(listOf("u"), PaneUndoKey.parse("u")?.tmuxKeys)
     }
 
-    @Test fun presetsUseTheSameKeyParserAsCustomInput() {
-        assertEquals(listOf("C-_", "C--", "u", "C-_"), PaneUndoPreset.entries.map {
-            PaneUndoKey.parse(it.shortcut)?.tmuxName
+    @Test fun presetsUseTheSameShortcutParserAsCustomInput() {
+        assertEquals(listOf(listOf("C-_"), listOf("C--"), listOf("C-o", "u"), listOf("C-_")), PaneUndoPreset.entries.map {
+            PaneUndoKey.parse(it.shortcut)?.tmuxKeys
         })
     }
 
-    @Test fun rejectsSequencesSubmitKeysAndTmuxSyntax() {
-        listOf("", "Ctrl+Enter", "Esc u", "u;", "Ctrl+u\nAlt+u", "Alt+Ctrl+u", "U", "send-keys C-u").forEach {
+    @Test fun rejectsUnrecognisedSequencesSubmitKeysAndTmuxSyntax() {
+        listOf("", "Ctrl+Enter", "Esc u", "Ctrl+O U", "Ctrl+O u x", "u;", "Ctrl+u\nAlt+u", "Alt+Ctrl+u", "U", "send-keys C-u").forEach {
             assertNull(PaneUndoKey.parse(it))
         }
     }

@@ -194,7 +194,7 @@ internal class Tmux(private val execute: (String) -> CommandResult) {
         require(canTrackUndoProgram(program))
         val allowed = listOf("pane_current_command" to program, "pane_in_mode" to "0", "pane_input_off" to "0", "pane_dead" to "0")
             .map { (format, value) -> "#{==:#{$format},$value}" }.reduce { left, right -> "#{&&:$left,$right}" }
-        val undo = quote(namedKeyCommand(pane, key.tmuxName))
+        val undo = quote(namedKeyCommand(pane, key.tmuxKeys.joinToString(" ")))
         if (guarded(pane, "if-shell -F -t ${quote(pane.target)} ${quote(allowed)} $undo 'display-message -p $undoRefused'")
                 .lineSequence().any { it == undoRefused }) {
             throw TmuxError("Undo not sent: the pane's program or input mode changed.")

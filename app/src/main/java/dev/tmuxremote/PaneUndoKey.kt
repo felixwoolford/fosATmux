@@ -1,17 +1,24 @@
 package dev.tmuxremote
 
-/** A single intentional editor key, never a shell or tmux command. */
-internal class PaneUndoKey private constructor(val label: String, val tmuxName: String) {
+/** A validated editor shortcut, never a shell or tmux command. */
+internal class PaneUndoKey private constructor(val label: String, val tmuxKeys: List<String>) {
+    val vimInsertUndo: Boolean get() = label == VIM_INSERT_UNDO
+
     companion object {
+        const val VIM_INSERT_UNDO = "Ctrl+O u"
+
         fun parse(text: String): PaneUndoKey? {
             val key = text.trim()
-            if (key == "u") return PaneUndoKey("u", "u") // Vim's Normal-mode undo.
+            if (key == "u") return PaneUndoKey("u", listOf("u")) // Keep existing Normal-mode settings.
+            if (key.endsWith(" u") && key.dropLast(2).equals("Ctrl+O", ignoreCase = true)) {
+                return PaneUndoKey(VIM_INSERT_UNDO, listOf("C-o", "u"))
+            }
             val match = chord.matchEntire(key) ?: return null
             val (modifier, letter) = match.destructured
             val ctrl = modifier.equals("Ctrl", ignoreCase = true)
             val symbol = letter.lowercase()
             return PaneUndoKey("${if (ctrl) "Ctrl" else "Alt"}+${symbol.uppercase()}",
-                "${if (ctrl) "C" else "M"}-$symbol")
+                listOf("${if (ctrl) "C" else "M"}-$symbol"))
         }
 
         private val chord = Regex("(Ctrl|Alt)\\+([A-Za-z_-])", RegexOption.IGNORE_CASE)
@@ -21,7 +28,7 @@ internal class PaneUndoKey private constructor(val label: String, val tmuxName: 
 internal enum class PaneUndoPreset(val title: String, val shortcut: String) {
     CLAUDE("Claude", "Ctrl+_"),
     PI("Pi", "Ctrl+-"),
-    VIM("Vim", "u"),
+    VIM("Vim", PaneUndoKey.VIM_INSERT_UNDO),
     CLI("Terminal CLI", "Ctrl+_"),
 }
 

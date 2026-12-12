@@ -478,7 +478,7 @@ internal class RemoteState(context: Context) {
 
     suspend fun withdrawDraft(version: Int, draft: SentPaneDraft, key: PaneUndoKey): Boolean {
         if (version != revision || selected != draft.pane || busy || !online || lastSentDraft !== draft) return false
-        return mutate(version, draft.pane, "Draft restored. Undo key sent; check the pane.", echoInput = true,
+        return mutate(version, draft.pane, "Draft restored. Undo sent; check the pane.", echoInput = true,
             direct = directConnection) { it.withdrawDraft(draft.pane, draft.program, key) }
             .also { if (!it) actionNote = "Draft restored locally. ${actionNote ?: "Undo was not sent."}" }
     }
